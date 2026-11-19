@@ -8,20 +8,50 @@ service cloud.firestore {
       return request.auth != null;
     }
     
-    // Member check
+    // Check if user is the business owner
+    function isBusinessOwner(bid) {
+      return isAuthenticated() && (
+        (exists(/databases/$(database)/documents/businesses/$(bid)) && 
+         get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid) ||
+        (exists(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)) && 
+         (get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role == 'OWNER' ||
+          get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role == 'owner')) ||
+        (exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)) && 
+         (get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role == 'OWNER' ||
+          get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role == 'owner'))
+      );
+    }
+
+    // Member check (Owner or employee/member)
     function isMember(bid) {
-      return exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid));
+      return isAuthenticated() && (
+        isBusinessOwner(bid) ||
+        exists(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)) ||
+        exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid))
+      );
     }
     
     // Role check
-    function memberRole(bid) {
-      return get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role;
+    function getRole(bid) {
+      return (exists(/databases/$(database)/documents/businesses/$(bid)) && 
+              get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
+        ? 'OWNER'
+        : (exists(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid))
+          ? get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role
+          : (exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid))
+            ? get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role
+            : null));
+    }
+
+    function isStaff(bid) {
+      return isBusinessOwner(bid) || 
+        getRole(bid) in ['ADMIN', 'MANAGER', 'CASHIER', 'admin', 'manager', 'cashier', 'staff', 'OWNER', 'owner'];
     }
 
     // Users collection (public profile or own data)
     match /users/{userId} {
-      allow read: if isAuthenticated(); // Anyone authenticated can read user basic profiles
-      allow write: if request.auth.uid == userId;
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && request.auth.uid == userId;
     }
 
     // Business Types (Read only for all authenticated users)
@@ -36,26 +66,47 @@ service cloud.firestore {
       allow write: if false; // Maintained by Cloud Functions
     }
 
+    // Invites collection (top-level)
+    match /invites/{inviteId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update, delete: if isAuthenticated();
+    }
+
     // Business Data (Multi-tenant core)
     match /businesses/{bid} {
-      // Any authenticated user can read public info (handled by marketplaceIndex mostly)
-      // Members can read all details
-      allow read: if isMember(bid);
+      // Any authenticated user can create a business if setting themselves as owner
+      allow create: if isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
       
-      // Only owners can modify business config
-      allow write: if isMember(bid) && memberRole(bid) == 'owner';
+      // Members and owners can read
+      allow read: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isMember(bid));
+      
+      // Owners can update or delete
+      allow update, delete: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isBusinessOwner(bid));
 
-      // Member Subcollection
+      // Employee Subcollection
+      match /employees/{employeeId} {
+        allow read: if isMember(bid);
+        allow write: if isAuthenticated() && (
+          isBusinessOwner(bid) || 
+          (get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid) ||
+          (employeeId == request.auth.uid && request.resource.data.role == 'OWNER')
+        );
+      }
+
+      // Member Subcollection (alias/legacy)
       match /members/{userId} {
         allow read: if isMember(bid);
-        // Only owner can add/remove members
-        allow write: if isMember(bid) && memberRole(bid) == 'owner';
+        allow write: if isAuthenticated() && (
+          isBusinessOwner(bid) || 
+          (get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
+        );
       }
 
       // Products Subcollection
       match /products/{productId} {
         allow read: if isMember(bid);
-        allow write: if isMember(bid) && (memberRole(bid) == 'owner' || memberRole(bid) == 'staff'); // Maybe restrict staff by permission later
+        allow write: if isStaff(bid);
       }
 
       // Sales Subcollection
@@ -78,6 +129,12 @@ service cloud.firestore {
 
       // Service Orders Subcollection
       match /serviceOrders/{orderId} {
+        allow read: if isMember(bid);
+        allow write: if isMember(bid);
+      }
+
+      // Notifications Subcollection
+      match /notifications/{notificationId} {
         allow read: if isMember(bid);
         allow write: if isMember(bid);
       }

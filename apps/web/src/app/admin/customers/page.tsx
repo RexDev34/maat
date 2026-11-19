@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import CustomerDetailsModal from '@/components/customers/CustomerDetailsModal';
 import { canCreate } from '@/lib/subscriptions';
 import LimitReachedModal from '@/components/subscription/LimitReachedModal';
+import { PhoneInput } from '@/components/ui/PhoneInput';
 
 export default function CustomersPage() {
   const { user } = useAuth();
@@ -262,7 +263,7 @@ export default function CustomersPage() {
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-text-secondary mb-1.5">Phone</label>
-                      <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" placeholder="+1 234 567 8900" />
+                      <PhoneInput value={phone} onChange={setPhone} placeholder="55 1234 5678" />
                     </div>
                   </div>
                   <div>

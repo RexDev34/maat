@@ -8,6 +8,13 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { db } from '@/lib/firebase';
 import { doc, setDoc, collection, arrayUnion, updateDoc, getDoc } from 'firebase/firestore';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { PhoneInput } from '@/components/ui/PhoneInput';
+import { 
+  INDUSTRY_OPTIONS, 
+  COUNTRY_OPTIONS, 
+  CURRENCY_OPTIONS, 
+  TIMEZONE_OPTIONS 
+} from '@/lib/constants/onboarding';
 
 export default function OnboardingPage() {
   const [step, setStep] = useState(1);
@@ -22,7 +29,7 @@ export default function OnboardingPage() {
 
   // Step 2: Business Details
   const [businessName, setBusinessName] = useState('');
-  const [industry, setIndustry] = useState('Retail');
+  const [industry, setIndustry] = useState('restaurant');
   const [country, setCountry] = useState('Mexico');
 
   // Step 3: Operational Setup
@@ -30,19 +37,28 @@ export default function OnboardingPage() {
   const [timeZone, setTimeZone] = useState('America/Mexico_City');
   const [taxRate, setTaxRate] = useState('16');
 
-  const handleNext = () => setStep(prev => prev + 1);
-  const handleBack = () => setStep(prev => prev - 1);
+  const handleNext = () => {
+    setError('');
+    setStep(prev => prev + 1);
+  };
+  const handleBack = () => {
+    setError('');
+    setStep(prev => prev - 1);
+  };
 
   const handleFinishSetup = async () => {
-    if (!user) return;
+    if (!user) {
+      setError('Debes iniciar sesión para registrar tu negocio.');
+      return;
+    }
     setError('');
     setLoading(true);
     
     try {
-      // 1. Create the business document
+      // 1. Create the business document with current user as ownerId
       const businessRef = doc(collection(db, 'businesses'));
       await setDoc(businessRef, {
-        name: businessName,
+        name: businessName.trim(),
         industry,
         country,
         currency,
@@ -55,15 +71,24 @@ export default function OnboardingPage() {
         ownerId: user.uid,
       });
 
-      // 2. Add the user as an employee/owner in the business's subcollection
+      // 2. Add the user as OWNER in the employees subcollection
       const employeeRef = doc(db, `businesses/${businessRef.id}/employees`, user.uid);
       await setDoc(employeeRef, {
-        email: user.email,
-        displayName: fullName,
-        phone: phone,
+        email: user.email || '',
+        displayName: fullName.trim() || user.displayName || 'Propietario',
+        phone: phone.trim(),
         role: 'OWNER',
         joinedAt: new Date(),
         isActive: true
+      });
+
+      // Also set in members for backward compatibility with existing legacy checks
+      const memberRef = doc(db, `businesses/${businessRef.id}/members`, user.uid);
+      await setDoc(memberRef, {
+        email: user.email || '',
+        displayName: fullName.trim() || user.displayName || 'Propietario',
+        role: 'OWNER',
+        joinedAt: new Date(),
       });
 
       // 3. Update the global user document
@@ -72,172 +97,285 @@ export default function OnboardingPage() {
       
       const membershipData = {
         businessId: businessRef.id,
-        businessName: businessName,
+        businessName: businessName.trim(),
         role: 'OWNER'
       };
 
       if (userSnap.exists()) {
-        // If user document already exists, append the new business to their memberships
         await updateDoc(userRef, {
           memberships: arrayUnion(membershipData),
-          currentBusinessId: businessRef.id, // Set the newly created one as active
-          displayName: fullName,
-          phone: phone,
+          currentBusinessId: businessRef.id,
+          displayName: fullName.trim() || user.displayName || '',
+          phone: phone.trim(),
         });
       } else {
-        // If this is their first time logging into the app
         await setDoc(userRef, {
-          email: user.email,
-          displayName: fullName,
-          phone: phone,
+          email: user.email || '',
+          displayName: fullName.trim() || user.displayName || '',
+          phone: phone.trim(),
           memberships: [membershipData],
           currentBusinessId: businessRef.id,
           createdAt: new Date(),
         });
       }
       
-      // Force reload to update the auth context with the new Firestore data
+      // Redirect to the administration dashboard
       window.location.href = '/admin';
     } catch (err: any) {
-      setError(err.message || 'Error setting up your business.');
+      console.error('Error in handleFinishSetup:', err);
+      let errorMsg = err.message || 'Error al configurar tu negocio.';
+      if (errorMsg.includes('permission') || errorMsg.includes('insufficient')) {
+        errorMsg = 'Error de permisos al guardar la información. Por favor, reintenta.';
+      }
+      setError(errorMsg);
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background text-foreground font-sans p-4 relative overflow-hidden selection:bg-primary/30">
+    <div className="min-h-screen w-full flex items-center justify-center bg-background text-foreground font-sans p-4 sm:p-6 md:p-8 relative overflow-y-auto selection:bg-primary/30 py-8 sm:py-12">
       
-      {/* Background elements */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-secondary/5 via-background to-background"></div>
+      {/* Background ambient glow */}
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-secondary/5 via-background to-background pointer-events-none"></div>
       
       <motion.div 
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6 }}
-        className="w-full max-w-2xl relative z-10 glass-panel p-8 sm:p-10 rounded-3xl border border-white/5 shadow-2xl"
+        transition={{ duration: 0.5 }}
+        className="w-full max-w-lg sm:max-w-2xl relative z-10 glass-panel p-6 sm:p-8 md:p-10 rounded-2xl sm:rounded-3xl border border-white/5 shadow-2xl my-auto"
       >
-        <div className="text-center mb-8">
-          <div className="w-16 h-16 bg-card rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-lg border border-white/10">
-             <Image src="/logo-icon.png" alt="MAAT Icon" width={40} height={40} className="object-contain" />
+        <div className="text-center mb-6 sm:mb-8">
+          <div className="w-14 h-14 sm:w-16 sm:h-16 bg-card rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 shadow-lg border border-white/10">
+             <Image src="/logo-icon.png" alt="MAAT Icon" width={38} height={38} className="object-contain" priority />
           </div>
-          <h2 className="text-2xl font-heading font-semibold mb-2">Welcome to MAAT</h2>
-          <p className="text-text-secondary font-light text-sm">Let's set up your business profile to get started.</p>
+          <h2 className="text-2xl sm:text-3xl font-heading font-semibold mb-2">Bienvenido a MAAT</h2>
+          <p className="text-text-secondary font-light text-xs sm:text-sm">Configura el perfil de tu negocio para comenzar.</p>
         </div>
 
         {/* Progress Bar */}
-        <div className="flex items-center justify-center space-x-2 mb-8">
+        <div className="flex items-center justify-center space-x-2 sm:space-x-3 mb-6 sm:mb-8">
           {[1, 2, 3].map((item) => (
-            <div key={item} className={`h-2 rounded-full transition-all duration-300 ${step >= item ? 'w-12 bg-primary' : 'w-4 bg-white/10'}`}></div>
+            <div 
+              key={item} 
+              className={`h-2 rounded-full transition-all duration-300 ${step >= item ? 'w-10 sm:w-14 bg-primary' : 'w-4 bg-white/10'}`}
+            />
           ))}
         </div>
 
         {error && (
-          <div className="p-3 mb-6 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 text-sm text-center">
-            {error}
+          <div className="p-3.5 mb-6 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs sm:text-sm text-center flex items-center justify-center gap-2">
+            <svg className="w-4 h-4 shrink-0 text-red-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            </svg>
+            <span>{error}</span>
           </div>
         )}
 
-        <div className="min-h-[300px] relative">
+        <div className="min-h-[280px] relative">
           <AnimatePresence mode="wait">
             {step === 1 && (
-              <motion.div key="step1" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-5">
-                <h3 className="text-lg font-medium mb-4 text-primary">1. Personal Information</h3>
-                <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1.5">Full Name</label>
-                  <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="John Doe" className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" />
+              <motion.div 
+                key="step1" 
+                initial={{ opacity: 0, x: 20 }} 
+                animate={{ opacity: 1, x: 0 }} 
+                exit={{ opacity: 0, x: -20 }} 
+                className="space-y-4 sm:space-y-5"
+              >
+                <div className="border-b border-white/5 pb-2">
+                  <h3 className="text-base sm:text-lg font-medium text-primary">1. Información Personal</h3>
+                  <p className="text-xs text-text-secondary">Tus datos como administrador principal del negocio.</p>
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1.5">Phone Number (Optional)</label>
-                  <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+1 234 567 890" className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" />
+                  <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
+                    Nombre Completo *
+                  </label>
+                  <input 
+                    type="text" 
+                    value={fullName} 
+                    onChange={(e) => setFullName(e.target.value)} 
+                    placeholder="Ej. Juan Pérez" 
+                    className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-text-secondary/50 focus:border-secondary focus:ring-1 focus:ring-secondary transition-all outline-none" 
+                  />
                 </div>
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
+                    Número de Teléfono (Lada y Teléfono)
+                  </label>
+                  <PhoneInput
+                    value={phone}
+                    onChange={setPhone}
+                    placeholder="55 1234 5678"
+                  />
+                  <p className="text-[11px] sm:text-xs text-text-secondary/70 mt-1.5">
+                    Haz clic en la bandera para seleccionar tu país y código internacional.
+                  </p>
+                </div>
+
                 <div className="pt-4">
-                  <button onClick={handleNext} disabled={!fullName.trim()} className="w-full bg-primary text-background font-semibold py-3 px-4 rounded-xl hover:opacity-90 transition-all disabled:opacity-50">Continue</button>
+                  <button 
+                    onClick={handleNext} 
+                    disabled={!fullName.trim()} 
+                    className="w-full bg-primary text-background font-semibold py-3 px-4 rounded-xl hover:opacity-90 transition-all disabled:opacity-40 text-sm sm:text-base shadow-lg shadow-primary/20"
+                  >
+                    Continuar
+                  </button>
                 </div>
               </motion.div>
             )}
 
             {step === 2 && (
-              <motion.div key="step2" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-5">
-                <h3 className="text-lg font-medium mb-4 text-primary">2. Business Details</h3>
-                <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1.5">Business Name *</label>
-                  <input type="text" value={businessName} onChange={(e) => setBusinessName(e.target.value)} placeholder="Acme Corp" className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" />
+              <motion.div 
+                key="step2" 
+                initial={{ opacity: 0, x: 20 }} 
+                animate={{ opacity: 1, x: 0 }} 
+                exit={{ opacity: 0, x: -20 }} 
+                className="space-y-4 sm:space-y-5"
+              >
+                <div className="border-b border-white/5 pb-2">
+                  <h3 className="text-base sm:text-lg font-medium text-primary">2. Detalles del Negocio</h3>
+                  <p className="text-xs text-text-secondary">Información básica sobre tu empresa o establecimiento.</p>
                 </div>
-                <div className="grid grid-cols-2 gap-4">
+
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
+                    Nombre del Negocio *
+                  </label>
+                  <input 
+                    type="text" 
+                    value={businessName} 
+                    onChange={(e) => setBusinessName(e.target.value)} 
+                    placeholder="Ej. Cafetería La Aurora / Barber Shop Studio" 
+                    className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-text-secondary/50 focus:border-secondary focus:ring-1 focus:ring-secondary transition-all outline-none" 
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Industry</label>
+                    <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
+                      Giro o Nicho de Mercado
+                    </label>
                     <CustomSelect 
                       value={industry} 
                       onChange={setIndustry} 
-                      options={[
-                        { value: 'Retail', label: 'Retail' },
-                        { value: 'Restaurant', label: 'Restaurant' },
-                        { value: 'Services', label: 'Services' },
-                        { value: 'Healthcare', label: 'Healthcare' },
-                        { value: 'Other', label: 'Other' },
-                      ]} 
+                      options={INDUSTRY_OPTIONS}
+                      searchable
+                      searchPlaceholder="Buscar giro o nicho..."
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Country</label>
+                    <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
+                      País de Operación
+                    </label>
                     <CustomSelect 
                       value={country} 
                       onChange={setCountry} 
-                      options={[
-                        { value: 'United States', label: 'United States' },
-                        { value: 'Mexico', label: 'Mexico' },
-                        { value: 'Spain', label: 'Spain' },
-                        { value: 'Colombia', label: 'Colombia' },
-                        { value: 'Argentina', label: 'Argentina' },
-                      ]} 
+                      options={COUNTRY_OPTIONS}
+                      searchable
+                      searchPlaceholder="Buscar país..."
                     />
                   </div>
                 </div>
-                <div className="pt-4 flex gap-3">
-                  <button onClick={handleBack} className="w-1/3 glass-panel text-foreground font-semibold py-3 px-4 rounded-xl hover:bg-white/5 transition-all">Back</button>
-                  <button onClick={handleNext} disabled={!businessName.trim()} className="w-2/3 bg-primary text-background font-semibold py-3 px-4 rounded-xl hover:opacity-90 transition-all disabled:opacity-50">Continue</button>
+
+                <div className="pt-4 flex flex-col-reverse sm:flex-row gap-3">
+                  <button 
+                    onClick={handleBack} 
+                    className="w-full sm:w-1/3 glass-panel text-foreground font-semibold py-3 px-4 rounded-xl hover:bg-white/5 transition-all text-sm sm:text-base"
+                  >
+                    Atrás
+                  </button>
+                  <button 
+                    onClick={handleNext} 
+                    disabled={!businessName.trim()} 
+                    className="w-full sm:w-2/3 bg-primary text-background font-semibold py-3 px-4 rounded-xl hover:opacity-90 transition-all disabled:opacity-40 text-sm sm:text-base shadow-lg shadow-primary/20"
+                  >
+                    Continuar
+                  </button>
                 </div>
               </motion.div>
             )}
 
             {step === 3 && (
-              <motion.div key="step3" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-5">
-                <h3 className="text-lg font-medium mb-4 text-primary">3. Operational Setup</h3>
-                <div className="grid grid-cols-2 gap-4">
+              <motion.div 
+                key="step3" 
+                initial={{ opacity: 0, x: 20 }} 
+                animate={{ opacity: 1, x: 0 }} 
+                exit={{ opacity: 0, x: -20 }} 
+                className="space-y-4 sm:space-y-5"
+              >
+                <div className="border-b border-white/5 pb-2">
+                  <h3 className="text-base sm:text-lg font-medium text-primary">3. Configuración Operativa</h3>
+                  <p className="text-xs text-text-secondary">Moneda, impuestos y zona horaria para tus transacciones.</p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Currency</label>
+                    <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
+                      Moneda Principal
+                    </label>
                     <CustomSelect 
                       value={currency} 
                       onChange={setCurrency} 
-                      options={[
-                        { value: 'USD', label: 'USD ($)' },
-                        { value: 'MXN', label: 'MXN ($)' },
-                        { value: 'EUR', label: 'EUR (€)' },
-                      ]} 
+                      options={CURRENCY_OPTIONS}
+                      searchable
+                      searchPlaceholder="Buscar moneda..."
                     />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Time Zone</label>
+                    <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
+                      Zona Horaria
+                    </label>
                     <CustomSelect 
                       value={timeZone} 
                       onChange={setTimeZone} 
-                      options={[
-                        { value: 'America/Mexico_City', label: 'Mexico City' },
-                        { value: 'America/New_York', label: 'New York' },
-                        { value: 'America/Los_Angeles', label: 'Los Angeles' },
-                        { value: 'Europe/Madrid', label: 'Madrid' },
-                      ]} 
+                      options={TIMEZONE_OPTIONS}
+                      searchable
+                      searchPlaceholder="Buscar zona horaria..."
                     />
                   </div>
                 </div>
+
                 <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-1.5">Default Tax Rate (%)</label>
-                  <input type="number" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} placeholder="16" className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" />
+                  <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
+                    Tasa de Impuesto por Defecto (%)
+                  </label>
+                  <input 
+                    type="number" 
+                    value={taxRate} 
+                    onChange={(e) => setTaxRate(e.target.value)} 
+                    placeholder="16" 
+                    className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all outline-none" 
+                  />
+                  <p className="text-[11px] text-text-secondary/70 mt-1">
+                    Porcentaje de impuesto aplicable (ej. 16% en México, 19% en Colombia, 21% en España/Argentina).
+                  </p>
                 </div>
-                <div className="pt-4 flex gap-3">
-                  <button onClick={handleBack} disabled={loading} className="w-1/3 glass-panel text-foreground font-semibold py-3 px-4 rounded-xl hover:bg-white/5 transition-all">Back</button>
-                  <button onClick={handleFinishSetup} disabled={loading} className="w-2/3 bg-gradient-to-r from-primary to-accent text-background font-semibold py-3 px-4 rounded-xl hover:shadow-[0_0_20px_rgba(32,201,151,0.4)] transition-all disabled:opacity-50">
-                    {loading ? 'Creating workspace...' : 'Finish Setup'}
+
+                <div className="pt-4 flex flex-col-reverse sm:flex-row gap-3">
+                  <button 
+                    onClick={handleBack} 
+                    disabled={loading} 
+                    className="w-full sm:w-1/3 glass-panel text-foreground font-semibold py-3 px-4 rounded-xl hover:bg-white/5 transition-all disabled:opacity-50 text-sm sm:text-base"
+                  >
+                    Atrás
+                  </button>
+                  <button 
+                    onClick={handleFinishSetup} 
+                    disabled={loading} 
+                    className="w-full sm:w-2/3 bg-gradient-to-r from-primary to-accent text-background font-semibold py-3 px-4 rounded-xl hover:shadow-[0_0_20px_rgba(0,255,194,0.4)] transition-all disabled:opacity-50 text-sm sm:text-base flex items-center justify-center gap-2"
+                  >
+                    {loading ? (
+                      <>
+                        <svg className="animate-spin -ml-1 mr-2 h-4 w-4 text-background" fill="none" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        <span>Creando espacio de trabajo...</span>
+                      </>
+                    ) : (
+                      'Finalizar y Crear Negocio'
+                    )}
                   </button>
                 </div>
               </motion.div>
