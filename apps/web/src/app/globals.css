@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+:root {
+  --background: #0B0E14; /* Deep dark background */
+  --foreground: #FFFFFF;
+  --primary: #00FFC2; /* Trading neon green */
+  --secondary: #3B82F6; /* Trading blue */
+  --accent: #8B5CF6; /* Purple accent */
+  --card: rgba(18, 24, 32, 0.7);
+  --input: rgba(14, 19, 26, 0.8);
+  --border: rgba(45, 55, 72, 0.5);
+  --text-secondary: #94A3B8;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-secondary: var(--secondary);
+  --color-accent: var(--accent);
+  --color-card: var(--card);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-text-secondary: var(--text-secondary);
+  --font-sans: var(--font-jakarta), sans-serif;
+  --font-heading: var(--font-outfit), sans-serif;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden; /* Hide body scroll, handle scroll in container */
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+
+/* Glassmorphism utility with enhanced blur and subtle border */
+.glass-panel {
+  background: var(--card);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.1);
+}
+
+/* Neon glow utilities */
+.neon-border {
+  box-shadow: inset 0 0 0 1px rgba(0, 255, 194, 0.2), 0 0 20px rgba(0, 255, 194, 0.1);
+}
+.neon-border:hover {
+  box-shadow: inset 0 0 0 1px rgba(0, 255, 194, 0.5), 0 0 30px rgba(0, 255, 194, 0.2);
+}
+
+.neon-text {
+  text-shadow: 0 0 10px rgba(0, 255, 194, 0.5);
+}
+
+/* Hide default number input spinners globally */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 0px; /* Hide scrollbar for a seamless full-screen experience */
+  background: transparent;
+}

@@ -1,0 +1,103 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Auth helpers
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Member check
+    function isMember(bid) {
+      return exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid));
+    }
+    
+    // Role check
+    function memberRole(bid) {
+      return get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role;
+    }
+
+    // Users collection (public profile or own data)
+    match /users/{userId} {
+      allow read: if isAuthenticated(); // Anyone authenticated can read user basic profiles
+      allow write: if request.auth.uid == userId;
+    }
+
+    // Business Types (Read only for all authenticated users)
+    match /businessTypes/{typeId} {
+      allow read: if isAuthenticated();
+      allow write: if false; // Only super-admin or via functions
+    }
+
+    // Marketplace Index (Publicly readable)
+    match /marketplaceIndex/{bid} {
+      allow read: if true;
+      allow write: if false; // Maintained by Cloud Functions
+    }
+
+    // Business Data (Multi-tenant core)
+    match /businesses/{bid} {
+      // Any authenticated user can read public info (handled by marketplaceIndex mostly)
+      // Members can read all details
+      allow read: if isMember(bid);
+      
+      // Only owners can modify business config
+      allow write: if isMember(bid) && memberRole(bid) == 'owner';
+
+      // Member Subcollection
+      match /members/{userId} {
+        allow read: if isMember(bid);
+        // Only owner can add/remove members
+        allow write: if isMember(bid) && memberRole(bid) == 'owner';
+      }
+
+      // Products Subcollection
+      match /products/{productId} {
+        allow read: if isMember(bid);
+        allow write: if isMember(bid) && (memberRole(bid) == 'owner' || memberRole(bid) == 'staff'); // Maybe restrict staff by permission later
+      }
+
+      // Sales Subcollection
+      match /sales/{saleId} {
+        allow read: if isMember(bid);
+        allow write: if isMember(bid);
+      }
+
+      // Services Subcollection
+      match /services/{serviceId} {
+        allow read: if isMember(bid);
+        allow write: if isMember(bid);
+      }
+
+      // Customers Subcollection
+      match /customers/{customerId} {
+        allow read: if isMember(bid);
+        allow write: if isMember(bid);
+      }
+
+      // Service Orders Subcollection
+      match /serviceOrders/{orderId} {
+        allow read: if isMember(bid);
+        allow write: if isMember(bid);
+      }
+
+      // Conversations Subcollection
+      match /conversations/{conversationId} {
+        allow read: if isMember(bid);
+        allow write: if isMember(bid);
+        
+        match /messages/{messageId} {
+          allow read: if isMember(bid);
+          allow write: if isMember(bid);
+        }
+      }
+
+      // Stats Subcollection (Read only from client)
+      match /stats/{period} {
+        allow read: if isMember(bid);
+        allow write: if false; // Written by Cloud Functions
+      }
+    }
+  }
+}

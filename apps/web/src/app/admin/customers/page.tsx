@@ -1,0 +1,310 @@
+"use client";
+
+import { useState, useEffect } from 'react';
+import { useAuth } from '@/components/auth/AuthProvider';
+import { getCustomers, Customer, addCustomer, updateCustomer, deleteCustomer } from '@/lib/customers';
+import { motion, AnimatePresence } from 'framer-motion';
+import CustomerDetailsModal from '@/components/customers/CustomerDetailsModal';
+import { canCreate } from '@/lib/subscriptions';
+import LimitReachedModal from '@/components/subscription/LimitReachedModal';
+
+export default function CustomersPage() {
+  const { user } = useAuth();
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  
+  // Modal State
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<Customer | undefined>(undefined);
+  const [viewingCustomer, setViewingCustomer] = useState<Customer | undefined>(undefined);
+
+  // Form State
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [isLimitReached, setIsLimitReached] = useState(false);
+
+  const fetchCustomers = async () => {
+    if (!user?.currentBusinessId) return;
+    setLoading(true);
+    try {
+      const data = await getCustomers(user.currentBusinessId);
+      setCustomers(data);
+    } catch (err) {
+      console.error("Error fetching customers:", err);
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    fetchCustomers();
+  }, [user?.currentBusinessId]);
+
+  const handleCreate = () => {
+    setEditingCustomer(undefined);
+    setName(''); setEmail(''); setPhone(''); setAddress(''); setNotes('');
+    setIsModalOpen(true);
+  };
+
+  const handleEdit = (customer: Customer) => {
+    setEditingCustomer(customer);
+    setName(customer.name);
+    setEmail(customer.email || '');
+    setPhone(customer.phone || '');
+    setAddress(customer.address || '');
+    setNotes(customer.notes || '');
+    setIsModalOpen(true);
+  };
+
+  const handleDelete = async (customerId: string) => {
+    if (!user?.currentBusinessId || !customerId) return;
+    if (confirm("Are you sure you want to delete this customer?")) {
+      await deleteCustomer(user.currentBusinessId, customerId);
+      fetchCustomers();
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.currentBusinessId) return;
+    
+    setSaving(true);
+    setError('');
+    
+    try {
+      const customerData = { name, email, phone, address, notes };
+      
+      if (editingCustomer?.id) {
+        await updateCustomer(user.currentBusinessId, editingCustomer.id, customerData);
+      } else {
+        const hasPermission = await canCreate(user.currentBusinessId, 'customers');
+        if (!hasPermission) {
+          setIsLimitReached(true);
+          setSaving(false);
+          return;
+        }
+        await addCustomer(user.currentBusinessId, customerData);
+      }
+      
+      setIsModalOpen(false);
+      fetchCustomers();
+    } catch (err: any) {
+      setError(err.message || 'Error saving customer');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const filteredCustomers = customers.filter(c => 
+    c.name.toLowerCase().includes(search.toLowerCase()) || 
+    c.email?.toLowerCase().includes(search.toLowerCase()) ||
+    c.phone?.includes(search)
+  );
+
+  return (
+    <div className="p-4 md:p-8 space-y-8">
+      {/* Header section */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+        <div>
+          <h1 className="text-3xl font-heading font-semibold">Customers</h1>
+          <p className="text-text-secondary mt-1">Manage your clients and view their history.</p>
+        </div>
+        <button 
+          onClick={handleCreate}
+          className="bg-primary text-background font-semibold py-2.5 px-5 rounded-xl hover:shadow-[0_0_15px_rgba(32,201,151,0.3)] transition-all flex items-center gap-2"
+        >
+          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+          </svg>
+          Add Customer
+        </button>
+      </div>
+
+      {/* Toolbar */}
+      <div className="flex flex-col md:flex-row gap-4">
+        <div className="relative flex-1 max-w-md">
+          <svg className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+          </svg>
+          <input 
+            type="text" 
+            placeholder="Search by name, email or phone..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="w-full bg-input/50 border border-white/5 rounded-xl pl-10 pr-4 py-2.5 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all"
+          />
+        </div>
+      </div>
+
+      {/* Data Table */}
+      <div className="glass-panel rounded-2xl border border-white/5 overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-white/5 bg-white/[0.02]">
+                <th className="px-6 py-4 font-medium text-text-secondary text-sm">Customer Name</th>
+                <th className="px-6 py-4 font-medium text-text-secondary text-sm">Contact Info</th>
+                <th className="px-6 py-4 font-medium text-text-secondary text-sm">Address</th>
+                <th className="px-6 py-4 font-medium text-text-secondary text-sm text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr>
+                  <td colSpan={4} className="px-6 py-8 text-center text-text-secondary">
+                    <div className="animate-pulse flex flex-col items-center gap-2">
+                      <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
+                      Loading customers...
+                    </div>
+                  </td>
+                </tr>
+              ) : filteredCustomers.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-6 py-12 text-center text-text-secondary">
+                    No customers found. Click "Add Customer" to create one.
+                  </td>
+                </tr>
+              ) : (
+                filteredCustomers.map((customer) => (
+                  <tr key={customer.id} className="border-b border-white/5 hover:bg-white/[0.02] transition-colors">
+                    <td className="px-6 py-4">
+                      <button 
+                        onClick={() => setViewingCustomer(customer)}
+                        className="font-medium text-foreground hover:text-primary transition-colors text-left flex items-center gap-2 group"
+                      >
+                        {customer.name}
+                        <svg className="w-4 h-4 opacity-0 group-hover:opacity-100 transition-opacity text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                        </svg>
+                      </button>
+                    </td>
+                    <td className="px-6 py-4 text-sm text-text-secondary">
+                      <div>{customer.email}</div>
+                      <div>{customer.phone}</div>
+                    </td>
+                    <td className="px-6 py-4 text-sm text-text-secondary max-w-[200px] truncate">{customer.address || '-'}</td>
+                    <td className="px-6 py-4 text-right">
+                      <div className="flex justify-end gap-2">
+                        <button 
+                          onClick={() => handleEdit(customer)}
+                          className="p-2 text-text-secondary hover:text-primary hover:bg-primary/10 rounded-lg transition-all"
+                        >
+                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                          </svg>
+                        </button>
+                        <button 
+                          onClick={() => customer.id && handleDelete(customer.id)}
+                          className="p-2 text-text-secondary hover:text-red-400 hover:bg-red-400/10 rounded-lg transition-all"
+                        >
+                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                          </svg>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Customer Modal */}
+      <AnimatePresence>
+        {isModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
+            <motion.div 
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="absolute inset-0 bg-background/80 backdrop-blur-sm"
+              onClick={() => setIsModalOpen(false)}
+            />
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className="relative w-full max-w-lg bg-card glass-panel border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+            >
+              <div className="p-6 border-b border-white/5 flex items-center justify-between sticky top-0 bg-card/80 backdrop-blur-md z-10">
+                <h2 className="text-xl font-semibold text-foreground">
+                  {editingCustomer ? 'Edit Customer' : 'Add New Customer'}
+                </h2>
+                <button onClick={() => setIsModalOpen(false)} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              </div>
+
+              <div className="p-6 overflow-y-auto custom-scrollbar">
+                {error && (
+                  <div className="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 text-sm">
+                    {error}
+                  </div>
+                )}
+                <form id="customerForm" onSubmit={handleSave} className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Full Name *</label>
+                    <input required type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" placeholder="John Doe" />
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-text-secondary mb-1.5">Email</label>
+                      <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" placeholder="john@example.com" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-text-secondary mb-1.5">Phone</label>
+                      <input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" placeholder="+1 234 567 8900" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Address</label>
+                    <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" placeholder="123 Main St, City" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Notes</label>
+                    <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none" placeholder="Any special requirements..." />
+                  </div>
+                </form>
+              </div>
+
+              <div className="p-6 border-t border-white/5 bg-card/80 backdrop-blur-md flex justify-end gap-3 shrink-0">
+                <button type="button" onClick={() => setIsModalOpen(false)} disabled={saving} className="px-5 py-2.5 rounded-xl font-medium text-text-secondary hover:text-foreground hover:bg-white/5 transition-all">
+                  Cancel
+                </button>
+                <button type="submit" form="customerForm" disabled={saving} className="bg-gradient-to-r from-primary to-accent text-background font-semibold py-2.5 px-6 rounded-xl hover:shadow-[0_0_20px_rgba(32,201,151,0.4)] hover:-translate-y-0.5 transition-all disabled:opacity-50">
+                  {saving ? 'Saving...' : 'Save Customer'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Customer Details & History Modal */}
+      <AnimatePresence>
+        {viewingCustomer && (
+          <CustomerDetailsModal
+            isOpen={!!viewingCustomer}
+            onClose={() => setViewingCustomer(undefined)}
+            customer={viewingCustomer}
+          />
+        )}
+      </AnimatePresence>
+
+      <LimitReachedModal 
+        isOpen={isLimitReached} 
+        onClose={() => setIsLimitReached(false)} 
+        resourceName="clientes" 
+      />
+    </div>
+  );
+}

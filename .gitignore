@@ -1,0 +1,73 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Next.js
+.next/
+out/
+
+# Expo / React Native
+.expo/
+web-build/
+
+# Turborepo
+.turbo/
+
+# Firebase cache, emulators & debug logs
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+
+# Environment variables & secrets (CRITICAL)
+.env
+.env.*
+!.env.example
+*.env.local
+
+# Service account keys & credentials
+*serviceAccount*.json
+*service-account*.json
+*.pem
+*.key
+google-services.json
+GoogleService-Info.plist
+
+# Binaries and archives
+*.exe
+*.zip
+*.tar.gz
+
+# Local temporary folders
+temp_img_process/
+temp_ui/
+.tmp/
+tmp/
+
+# Operating System files
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# IDE & Editor files
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Build and coverage outputs
+dist/
+build/
+coverage/
+.nyc_output/
+functions/lib/
