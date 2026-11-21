@@ -5,11 +5,15 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { getServices, deleteService, Service } from '@/lib/services';
 import { hasPermission, Role } from '@/lib/rbac';
 import { useRouter } from 'next/navigation';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
 import ServiceModal from '@/components/services/ServiceModal';
+import { useTranslation } from '@/context/LanguageContext';
+import { useAlertModal } from '@/context/AlertModalContext';
 
 export default function ServicesPage() {
   const { user } = useAuth();
+  const { t, language } = useTranslation();
+  const { showAlert, showConfirm } = useAlertModal();
   const [services, setServices] = useState<Service[]>([]);
   const [loading, setLoading] = useState(true);
   
@@ -42,13 +46,20 @@ export default function ServicesPage() {
 
   const handleDelete = async (id: string) => {
     if (!user?.currentBusinessId) return;
-    if (confirm('Are you sure you want to delete this service?')) {
+    const confirmed = await showConfirm({
+      message: t('services.confirmDelete'),
+      isDestructive: true,
+    });
+    if (confirmed) {
       try {
         await deleteService(user.currentBusinessId, id);
         fetchServices();
       } catch (error) {
         console.error("Error deleting service:", error);
-        alert("Failed to delete service.");
+        await showAlert({
+          type: 'error',
+          message: t('common.error')
+        });
       }
     }
   };
@@ -63,19 +74,20 @@ export default function ServicesPage() {
     setIsModalOpen(true);
   };
 
-  // Filter out expired services for display? Usually in admin panel we show all, but maybe highlight expired ones.
   const isExpired = (expiresAt?: Date | null) => {
     if (!expiresAt) return false;
     return new Date() > expiresAt;
   };
+
+  const dateLocale = language === 'en' ? 'en-US' : 'es-MX';
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-3xl font-heading font-bold text-foreground">Services</h1>
-          <p className="text-text-secondary mt-1">Manage your service catalog and prices.</p>
+          <h1 className="text-3xl font-heading font-bold text-foreground">{t('services.title')}</h1>
+          <p className="text-text-secondary mt-1">{t('services.subtitle')}</p>
         </div>
         <button 
           onClick={openAddModal}
@@ -84,7 +96,7 @@ export default function ServicesPage() {
           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>
-          Add Service
+          {t('services.addService')}
         </button>
       </div>
 
@@ -92,7 +104,7 @@ export default function ServicesPage() {
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20 gap-4">
           <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-text-secondary font-medium">Loading services...</p>
+          <p className="text-text-secondary font-medium">{t('services.loadingServices')}</p>
         </div>
       ) : services.length === 0 ? (
         <div className="glass-panel rounded-2xl border border-white/5 p-12 text-center flex flex-col items-center justify-center relative overflow-hidden group">
@@ -102,13 +114,13 @@ export default function ServicesPage() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
             </svg>
           </div>
-          <h3 className="text-xl font-semibold text-foreground mb-2 relative z-10">No services yet</h3>
-          <p className="text-text-secondary mb-6 relative z-10">Start adding your services to offer them to your clients.</p>
+          <h3 className="text-xl font-semibold text-foreground mb-2 relative z-10">{t('services.noServicesTitle')}</h3>
+          <p className="text-text-secondary mb-6 relative z-10">{t('services.noServicesDesc')}</p>
           <button 
             onClick={openAddModal}
             className="text-primary hover:text-primary/80 font-medium flex items-center gap-2 relative z-10 transition-colors"
           >
-            Add your first service
+            {t('services.addFirstService')}
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 8l4 4m0 0l-4 4m4-4H3" />
             </svg>
@@ -136,7 +148,7 @@ export default function ServicesPage() {
                   )}
                   {expired && (
                     <div className="absolute top-3 left-3 bg-red-500/90 text-white text-xs font-bold px-2 py-1 rounded">
-                      EXPIRED
+                      {t('services.expired')}
                     </div>
                   )}
                   <div className="absolute top-3 right-3 bg-black/60 backdrop-blur-md px-3 py-1 rounded-full border border-white/10 text-secondary font-bold shadow-lg">
@@ -157,20 +169,20 @@ export default function ServicesPage() {
                   <div className="space-y-2 mt-2 pt-4 border-t border-white/5">
                     {service.duration && (
                       <div className="flex items-center justify-between text-sm">
-                        <span className="text-text-secondary">Duration</span>
+                        <span className="text-text-secondary">{t('services.duration')}</span>
                         <span className="text-foreground font-medium">{service.duration}</span>
                       </div>
                     )}
                     {service.estimatedDeliveryTime && (
                       <div className="flex items-center justify-between text-sm">
-                        <span className="text-text-secondary">Delivery</span>
+                        <span className="text-text-secondary">{t('services.delivery')}</span>
                         <span className="text-foreground font-medium">{service.estimatedDeliveryTime}</span>
                       </div>
                     )}
                     {service.expiresAt && !expired && (
                       <div className="flex items-center justify-between text-sm">
-                        <span className="text-text-secondary">Valid until</span>
-                        <span className="text-primary font-medium">{service.expiresAt.toLocaleDateString()}</span>
+                        <span className="text-text-secondary">{t('services.validUntil')}</span>
+                        <span className="text-primary font-medium">{service.expiresAt.toLocaleDateString(dateLocale)}</span>
                       </div>
                     )}
                   </div>
@@ -181,12 +193,12 @@ export default function ServicesPage() {
                       onClick={() => openEditModal(service)}
                       className="flex-1 bg-white/5 hover:bg-white/10 text-foreground py-2 rounded-xl transition-colors font-medium text-sm"
                     >
-                      Edit
+                      {t('services.edit')}
                     </button>
                     <button 
                       onClick={() => handleDelete(service.id!)}
                       className="p-2 bg-white/5 hover:bg-red-500/20 text-text-secondary hover:text-red-400 rounded-xl transition-colors"
-                      title="Delete"
+                      title={t('services.delete')}
                     >
                       <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />

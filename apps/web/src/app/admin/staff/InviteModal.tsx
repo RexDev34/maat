@@ -7,6 +7,8 @@ import { createInviteCode } from '@/lib/staff';
 import { canCreate } from '@/lib/subscriptions';
 import LimitReachedModal from '@/components/subscription/LimitReachedModal';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { useTranslation } from '@/context/LanguageContext';
+import { useAlertModal } from '@/context/AlertModalContext';
 
 interface InviteModalProps {
   isOpen: boolean;
@@ -19,6 +21,8 @@ interface InviteModalProps {
 }
 
 export default function InviteModal({ isOpen, onClose, businessId, businessName, createdBy, ownerBranches, userRole }: InviteModalProps) {
+  const { t } = useTranslation();
+  const { showAlert } = useAlertModal();
   const [role, setRole] = useState<Role>('CASHIER');
   const [selectedBranch, setSelectedBranch] = useState(businessId);
   const [loading, setLoading] = useState(false);
@@ -41,15 +45,21 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
       setInviteCode(code);
     } catch (error) {
       console.error("Error creating invite code", error);
-      alert("Failed to generate invite code.");
+      await showAlert({
+        type: 'error',
+        message: t('common.error')
+      });
     }
     setLoading(false);
   };
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (inviteCode) {
       navigator.clipboard.writeText(`Join my team on MAAT!\nUse invite code: ${inviteCode}\nSign up at: ${window.location.origin}/join`);
-      alert("Invite code copied to clipboard!");
+      await showAlert({
+        type: 'success',
+        message: t('staff.codeCopied')
+      });
     }
   };
 
@@ -78,17 +88,17 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
               </svg>
             </button>
 
-            <h2 className="text-2xl font-bold font-heading mb-6">Invite Staff</h2>
+            <h2 className="text-2xl font-bold font-heading mb-6">{t('staff.inviteModalTitle')}</h2>
 
             {!inviteCode ? (
               <div className="space-y-6">
                 <p className="text-sm text-text-secondary">
-                  Generate a temporary invite code for a new staff member. They will need to sign up at <strong className="text-foreground">/join</strong> and enter this code.
+                  {t('staff.inviteModalDesc')}
                 </p>
 
                 {ownerBranches && ownerBranches.length > 1 && (
                   <div>
-                    <label className="block text-sm font-medium text-text-secondary mb-2">Select Branch</label>
+                    <label className="block text-sm font-medium text-text-secondary mb-2">{t('staff.selectBranch')}</label>
                     <CustomSelect 
                       value={selectedBranch} 
                       onChange={setSelectedBranch}
@@ -101,19 +111,19 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
                 )}
 
                 <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-2">Select Role</label>
+                  <label className="block text-sm font-medium text-text-secondary mb-2">{t('staff.selectRole')}</label>
                   <CustomSelect 
                     value={role} 
                     onChange={(val) => setRole(val as Role)}
                     disabled={userRole !== 'OWNER'}
                     options={[
-                      { value: 'CASHIER', label: 'Cashier (Can only use POS)' },
-                      { value: 'MANAGER', label: 'Manager (Can manage inventory and POS)' },
-                      { value: 'ADMIN', label: 'Admin (Full access except billing)' }
+                      { value: 'CASHIER', label: t('staff.roleCashierDesc') },
+                      { value: 'MANAGER', label: t('staff.roleManagerDesc') },
+                      { value: 'ADMIN', label: t('staff.roleAdminDesc') }
                     ]}
                   />
                   {userRole !== 'OWNER' && (
-                    <p className="text-xs text-text-secondary mt-1">Only the owner can set roles for new staff members.</p>
+                    <p className="text-xs text-text-secondary mt-1">{t('staff.ownerOnlyRoleNotice')}</p>
                   )}
                 </div>
 
@@ -122,13 +132,13 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
                   disabled={loading}
                   className="w-full bg-primary text-background font-bold py-3 rounded-xl hover:shadow-[0_0_20px_rgba(32,201,151,0.4)] transition-all disabled:opacity-50"
                 >
-                  {loading ? 'Generating...' : 'Generate Invite Code'}
+                  {loading ? t('staff.generating') : t('staff.generateInviteCode')}
                 </button>
               </div>
             ) : (
               <div className="space-y-6 text-center">
                 <p className="text-sm text-text-secondary">
-                  Share this code with your new team member. It expires in 24 hours.
+                  {t('staff.inviteCodeCreated')}
                 </p>
                 
                 <div className="bg-input/50 border border-primary/30 rounded-xl p-6 relative group overflow-hidden">
@@ -141,7 +151,7 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
                     onClick={handleCopy}
                     className="flex-1 bg-white/10 text-foreground font-semibold py-3 rounded-xl hover:bg-white/20 transition-all"
                   >
-                    Copy to Clipboard
+                    {t('staff.copyClipboard')}
                   </button>
                   <button 
                     onClick={() => {
@@ -150,7 +160,7 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
                     }}
                     className="flex-1 bg-primary text-background font-bold py-3 rounded-xl hover:shadow-[0_0_20px_rgba(32,201,151,0.4)] transition-all"
                   >
-                    Done
+                    {t('common.done')}
                   </button>
                 </div>
               </div>
@@ -163,7 +173,7 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
     <LimitReachedModal 
       isOpen={isLimitReached} 
       onClose={() => setIsLimitReached(false)} 
-      resourceName="empleados" 
+      resourceName="staff" 
     />
     </>
   );

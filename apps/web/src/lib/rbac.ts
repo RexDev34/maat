@@ -1,7 +1,6 @@
 export type Role = 'OWNER' | 'ADMIN' | 'MANAGER' | 'CASHIER';
 
-// Permissions list
-export type Permission = 
+export type Permission =
   | 'VIEW_DASHBOARD'
   | 'MANAGE_INVENTORY'
   | 'VIEW_INVENTORY'
@@ -10,50 +9,58 @@ export type Permission =
   | 'MANAGE_SETTINGS'
   | 'MANAGE_BILLING'
   | 'MANAGE_SERVICES'
-  | 'VIEW_TRANSACTIONS';
+  | 'VIEW_TRANSACTIONS'
+  | 'WORK_ORDERS'
+  | 'MANAGE_CHAT'
+  | 'MANAGE_AI_SETTINGS';
 
-// Role definitions map
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   OWNER: [
-    'VIEW_DASHBOARD', 
-    'MANAGE_INVENTORY', 
+    'VIEW_DASHBOARD',
+    'MANAGE_INVENTORY',
     'VIEW_INVENTORY',
-    'MANAGE_POS', 
-    'MANAGE_STAFF', 
-    'MANAGE_SETTINGS', 
+    'MANAGE_POS',
+    'MANAGE_STAFF',
+    'MANAGE_SETTINGS',
     'MANAGE_BILLING',
     'MANAGE_SERVICES',
-    'VIEW_TRANSACTIONS'
+    'VIEW_TRANSACTIONS',
+    'WORK_ORDERS',
+    'MANAGE_CHAT',
+    'MANAGE_AI_SETTINGS',
   ],
   ADMIN: [
-    'VIEW_DASHBOARD', 
-    'MANAGE_INVENTORY', 
+    'VIEW_DASHBOARD',
+    'MANAGE_INVENTORY',
     'VIEW_INVENTORY',
-    'MANAGE_POS', 
-    'MANAGE_STAFF', 
+    'MANAGE_POS',
+    'MANAGE_STAFF',
     'MANAGE_SETTINGS',
-    'VIEW_TRANSACTIONS'
-    // Admins usually can't manage billing
+    'VIEW_TRANSACTIONS',
+    'WORK_ORDERS',
+    'MANAGE_CHAT',
+    'MANAGE_AI_SETTINGS',
   ],
   MANAGER: [
     'VIEW_DASHBOARD',
     'MANAGE_INVENTORY',
     'VIEW_INVENTORY',
     'MANAGE_POS',
-    'VIEW_TRANSACTIONS'
-    // Managers might see staff but not necessarily manage them entirely
+    'VIEW_TRANSACTIONS',
+    'WORK_ORDERS',
+    'MANAGE_CHAT',
   ],
   CASHIER: [
-    'VIEW_INVENTORY', // Just view stock, not modify it directly
-    'MANAGE_POS'      // Main job is to process sales
-  ]
+    'VIEW_INVENTORY',
+    'MANAGE_POS',
+    'WORK_ORDERS',
+    'MANAGE_CHAT',
+  ],
 };
 
-/**
- * Helper to check if a role has a specific permission
- */
 export function hasPermission(role: Role, permission: Permission): boolean {
   if (!role) return false;
-  const permissions = ROLE_PERMISSIONS[role] || [];
+  const normalizedRole = role.toUpperCase() as Role;
+  const permissions = ROLE_PERMISSIONS[normalizedRole] || [];
   return permissions.includes(permission);
 }

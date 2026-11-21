@@ -1,6 +1,7 @@
 import { db, storage } from './firebase';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { getCachedData, invalidateCache } from './cache';
 
 export interface BusinessSettings {
   name: string;
@@ -12,20 +13,22 @@ export interface BusinessSettings {
 
 export const getBusinessSettings = async (businessId: string): Promise<BusinessSettings | null> => {
   if (!businessId) return null;
-  const docRef = doc(db, 'businesses', businessId);
-  const snapshot = await getDoc(docRef);
-  
-  if (snapshot.exists()) {
-    const data = snapshot.data();
-    return {
-      name: data.name || '',
-      taxRate: data.settings?.taxRate || 0,
-      currency: data.settings?.currency || 'USD',
-      receiptFooterMessage: data.settings?.receiptFooterMessage || '',
-      logoUrl: data.settings?.logoUrl || '',
-    };
-  }
-  return null;
+  return getCachedData(`business_settings_${businessId}`, async () => {
+    const docRef = doc(db, 'businesses', businessId);
+    const snapshot = await getDoc(docRef);
+    
+    if (snapshot.exists()) {
+      const data = snapshot.data();
+      return {
+        name: data.name || '',
+        taxRate: data.settings?.taxRate || 0,
+        currency: data.settings?.currency || 'USD',
+        receiptFooterMessage: data.settings?.receiptFooterMessage || '',
+        logoUrl: data.settings?.logoUrl || '',
+      };
+    }
+    return null;
+  }, 10 * 60 * 1000);
 };
 
 export const updateBusinessSettings = async (businessId: string, settings: Partial<BusinessSettings>): Promise<void> => {
@@ -40,6 +43,8 @@ export const updateBusinessSettings = async (businessId: string, settings: Parti
   if (settings.logoUrl !== undefined) updates['settings.logoUrl'] = settings.logoUrl;
 
   await updateDoc(docRef, updates);
+  invalidateCache(`business_settings_${businessId}`);
+  invalidateCache(`active_plan_${businessId}`);
 };
 
 export const uploadBusinessLogo = async (businessId: string, file: File): Promise<string> => {

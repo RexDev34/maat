@@ -31,9 +31,10 @@ export async function POST(req: Request) {
             subscriptionStatus: 'active',
             stripeSubscriptionId: session.subscription,
             stripeCustomerId: session.customer,
-            plan: 'pro'
+            plan: 'PRO',
+            updatedAt: new Date()
           });
-          console.log(`Successfully upgraded business ${businessId} to Pro.`);
+          console.log(`Successfully upgraded business ${businessId} to PRO.`);
         } catch (dbError) {
           console.error(`Failed to update business ${businessId}:`, dbError);
         }
@@ -49,12 +50,15 @@ export async function POST(req: Request) {
         const snapshot = await businessesRef.where('stripeSubscriptionId', '==', subscription.id).get();
         
         if (!snapshot.empty) {
-           snapshot.forEach(async (doc: any) => {
-             await doc.ref.update({
-               subscriptionStatus: 'canceled',
-               plan: 'freemium'
-             });
-           });
+          await Promise.all(
+            snapshot.docs.map(async (doc: any) => {
+              await doc.ref.update({
+                subscriptionStatus: 'canceled',
+                plan: 'FREE',
+                updatedAt: new Date()
+              });
+            })
+          );
         }
       } catch (dbError) {
         console.error('Failed to downgrade subscription:', dbError);

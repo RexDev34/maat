@@ -1,5 +1,6 @@
 import { db } from './firebase';
-import { collection, doc, getDoc, getCountFromServer } from 'firebase/firestore';
+import { collection, doc, getDoc, getCountFromServer, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { getCachedData, invalidateCache } from './cache';
 
 export type PlanType = 'TRIAL' | 'FREE' | 'PRO' | 'ENTERPRISE';
 
@@ -12,6 +13,13 @@ export interface PlanLimits {
   categories: number;
   staff: number;
   expenses: number;
+  aiChatEnabled: boolean;
+  adminCopilotEnabled: boolean;
+  customInstructionsAllowed: boolean;
+  monthlyAiReplies: number;
+  monthlyCopilotRequests: number;
+  maxActiveConversations: number;
+  maxKnowledgeEntries: number;
   isUnlimited: boolean;
 }
 
@@ -25,6 +33,13 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
     categories: 10,
     staff: 1,
     expenses: 30,
+    aiChatEnabled: true,
+    adminCopilotEnabled: true,
+    customInstructionsAllowed: false,
+    monthlyAiReplies: 100,
+    monthlyCopilotRequests: 50,
+    maxActiveConversations: 25,
+    maxKnowledgeEntries: 10,
     isUnlimited: false,
   },
   PRO: {
@@ -36,6 +51,13 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
     categories: Infinity,
     staff: 25,
     expenses: Infinity,
+    aiChatEnabled: true,
+    adminCopilotEnabled: true,
+    customInstructionsAllowed: true,
+    monthlyAiReplies: 5000,
+    monthlyCopilotRequests: 2500,
+    maxActiveConversations: 2000,
+    maxKnowledgeEntries: 250,
     isUnlimited: false,
   },
   TRIAL: {
@@ -47,6 +69,13 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
     categories: Infinity,
     staff: 25,
     expenses: Infinity,
+    aiChatEnabled: true,
+    adminCopilotEnabled: true,
+    customInstructionsAllowed: true,
+    monthlyAiReplies: 500,
+    monthlyCopilotRequests: 250,
+    maxActiveConversations: 150,
+    maxKnowledgeEntries: 50,
     isUnlimited: false,
   },
   ENTERPRISE: {
@@ -58,6 +87,13 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
     categories: Infinity,
     staff: Infinity,
     expenses: Infinity,
+    aiChatEnabled: true,
+    adminCopilotEnabled: true,
+    customInstructionsAllowed: true,
+    monthlyAiReplies: 100000,
+    monthlyCopilotRequests: 50000,
+    maxActiveConversations: 100000,
+    maxKnowledgeEntries: 5000,
     isUnlimited: true,
   },
 };
@@ -68,76 +104,90 @@ export interface SubscriptionInfo {
   trialStartDate?: Date;
 }
 
-// Retrieves the active plan, auto-falling back to FREE if TRIAL expired
 export const getActivePlan = async (businessId: string): Promise<PlanType> => {
   if (!businessId) return 'FREE';
-  
-  try {
-    const businessDoc = await getDoc(doc(db, 'businesses', businessId));
-    if (!businessDoc.exists()) return 'FREE';
 
-    const data = businessDoc.data();
-    let plan = (data.plan as string)?.toUpperCase() as PlanType || 'FREE';
-    
-    // Map freemium to FREE
-    if (plan === 'FREEMIUM' as any) plan = 'FREE';
+  return getCachedData(`active_plan_${businessId}`, async () => {
+    try {
+      const businessDoc = await getDoc(doc(db, 'businesses', businessId));
+      if (!businessDoc.exists()) return 'FREE';
 
-    if (plan === 'TRIAL') {
-      const trialStartDate = data.trialStartDate?.toDate() || data.createdAt?.toDate();
-      if (trialStartDate) {
-        const daysPassed = (new Date().getTime() - trialStartDate.getTime()) / (1000 * 3600 * 24);
-        if (daysPassed > 7) {
+      const data = businessDoc.data();
+      let plan = ((data.plan as string)?.toUpperCase() as PlanType) || 'FREE';
+
+      if ((plan as any) === 'FREEMIUM') plan = 'FREE';
+
+      if (plan === 'TRIAL') {
+        const trialStartDate = data.trialStartDate?.toDate() || data.createdAt?.toDate();
+        if (trialStartDate) {
+          const daysPassed =
+            (new Date().getTime() - trialStartDate.getTime()) / (1000 * 3600 * 24);
+          if (daysPassed > 7) {
+            plan = 'FREE';
+          }
+        } else {
           plan = 'FREE';
         }
-      } else {
-        plan = 'FREE'; // Fallback if no date exists
       }
-    }
 
-    return plan;
-  } catch (err) {
-    console.error("Error getting active plan", err);
-    return 'FREE';
-  }
+      return PLAN_LIMITS[plan] ? plan : 'FREE';
+    } catch (err) {
+      console.error('Error getting active plan', err);
+      return 'FREE';
+    }
+  }, 10 * 60 * 1000); // 10 minutes cache
 };
 
-export type ResourceType = 'products' | 'services' | 'customers' | 'staff'; // Extend as more collections are created
+export type ResourceType = 'products' | 'services' | 'customers' | 'staff';
 
-// Validates if a new resource can be created based on the business's current plan
-export const canCreate = async (businessId: string, resourceType: ResourceType): Promise<boolean> => {
+export const canCreate = async (
+  businessId: string,
+  resourceType: ResourceType
+): Promise<boolean> => {
   const plan = await getActivePlan(businessId);
   const limits = PLAN_LIMITS[plan];
-  
+
   if (limits.isUnlimited || limits[resourceType] === Infinity) {
     return true;
   }
-  
+
   try {
-    // We only have collections for products, services, customers, employees(staff) right now
     const collectionName = resourceType === 'staff' ? 'employees' : resourceType;
     const collRef = collection(db, `businesses/${businessId}/${collectionName}`);
     const snapshot = await getCountFromServer(collRef);
     const count = snapshot.data().count;
-    
+
     return count < limits[resourceType];
   } catch (err) {
     console.error(`Error checking limit for ${resourceType}`, err);
-    return false; // Safely deny creation on error
+    return false;
   }
+};
+
+export const getPlanEntitlements = async (
+  businessId: string
+): Promise<{ plan: PlanType; limits: PlanLimits }> => {
+  const plan = await getActivePlan(businessId);
+  return {
+    plan,
+    limits: PLAN_LIMITS[plan] || PLAN_LIMITS.FREE,
+  };
 };
 
 export const upgradePlan = async (businessId: string, newPlan: PlanType): Promise<void> => {
   if (!businessId) throw new Error('Business ID is required');
-  
+
   const businessRef = doc(db, 'businesses', businessId);
   const businessDoc = await getDoc(businessRef);
-  
+
   if (!businessDoc.exists()) {
     throw new Error('Business not found');
   }
 
-  // We only update via backend (e.g., Stripe Webhook) using firebase-admin in the API route, 
-  // but if we were to do it client-side, it would look like this.
-  // We'll expose this logic to be used by the server via firebase-admin later.
-};
+  await updateDoc(businessRef, {
+    plan: newPlan,
+    updatedAt: serverTimestamp(),
+  });
 
+  invalidateCache(`active_plan_${businessId}`);
+};

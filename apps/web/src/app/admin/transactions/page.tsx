@@ -8,10 +8,12 @@ import { hasPermission, Role } from '@/lib/rbac';
 import { useRouter } from 'next/navigation';
 import TransactionReceiptModal from '@/components/pos/TransactionReceiptModal';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { useTranslation } from '@/context/LanguageContext';
 
 export default function TransactionsPage() {
   const { user } = useAuth();
   const router = useRouter();
+  const { t, language } = useTranslation();
   
   const [sales, setSales] = useState<Sale[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -27,7 +29,6 @@ export default function TransactionsPage() {
   useEffect(() => {
     if (!user) return;
     
-    // Allow OWNER or managers with VIEW_DASHBOARD (or specific transactions permission if added later)
     if (!hasPermission(user.role as Role, 'VIEW_DASHBOARD') && user.role !== 'OWNER') {
       router.push('/admin/pos');
       return;
@@ -36,9 +37,8 @@ export default function TransactionsPage() {
     const fetchData = async () => {
       setLoading(true);
       if (user.currentBusinessId) {
-        // Fetch a large number of recent sales to filter locally and save DB reads
         const [salesData, productsData] = await Promise.all([
-          getSales(user.currentBusinessId, 1000),
+          getSales(user.currentBusinessId, 200),
           getProducts(user.currentBusinessId)
         ]);
         setSales(salesData);
@@ -48,7 +48,7 @@ export default function TransactionsPage() {
     };
     
     fetchData();
-  }, [user, router]);
+  }, [user?.uid, user?.currentBusinessId, user?.role, router]);
 
   const filteredSales = useMemo(() => {
     return sales.filter(sale => {
@@ -90,13 +90,14 @@ export default function TransactionsPage() {
   }, [sales, search, dateFilter, productFilter]);
 
   const businessName = user?.memberships?.find(m => m.businessId === user?.currentBusinessId)?.businessName || 'MAAT';
+  const dateLocale = language === 'en' ? 'en-US' : 'es-MX';
 
   return (
     <div className="space-y-8">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-heading font-semibold tracking-tight mb-2">Transactions</h1>
-          <p className="text-text-secondary font-light">View all your past sales, search and filter them.</p>
+          <h1 className="text-3xl font-heading font-semibold tracking-tight mb-2">{t('transactions.title')}</h1>
+          <p className="text-text-secondary font-light">{t('transactions.subtitle')}</p>
         </div>
       </div>
 
@@ -108,7 +109,7 @@ export default function TransactionsPage() {
             </svg>
             <input 
               type="text" 
-              placeholder="Search by Folio or Customer..."
+              placeholder={t('transactions.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full bg-input/80 border border-white/5 rounded-xl pl-12 pr-4 py-3 text-foreground focus:border-primary focus:ring-1 focus:ring-primary transition-all shadow-inner"
@@ -119,10 +120,10 @@ export default function TransactionsPage() {
             value={dateFilter}
             onChange={(val) => setDateFilter(val as any)}
             options={[
-              { value: 'ALL', label: 'All Time' },
-              { value: 'TODAY', label: 'Today' },
-              { value: 'WEEK', label: 'Last 7 Days' },
-              { value: 'MONTH', label: 'This Month' }
+              { value: 'ALL', label: t('transactions.allTime') },
+              { value: 'TODAY', label: t('transactions.today') },
+              { value: 'WEEK', label: t('transactions.last7Days') },
+              { value: 'MONTH', label: t('transactions.thisMonth') }
             ]}
             icon={
               <svg className="w-5 h-5 text-text-secondary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -135,7 +136,7 @@ export default function TransactionsPage() {
             value={productFilter}
             onChange={setProductFilter}
             options={[
-              { value: 'ALL', label: 'All Products' },
+              { value: 'ALL', label: t('transactions.allProducts') },
               ...products.map(p => ({ value: p.id!, label: p.name }))
             ]}
             icon={
@@ -150,12 +151,12 @@ export default function TransactionsPage() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/10 text-text-secondary">
-                <th className="py-4 px-4 font-medium">Folio</th>
-                <th className="py-4 px-4 font-medium">Date</th>
-                <th className="py-4 px-4 font-medium">Customer</th>
-                <th className="py-4 px-4 font-medium">Items</th>
-                <th className="py-4 px-4 font-medium">Total</th>
-                <th className="py-4 px-4 font-medium">Payment</th>
+                <th className="py-4 px-4 font-medium">{t('transactions.colFolio')}</th>
+                <th className="py-4 px-4 font-medium">{t('transactions.colDate')}</th>
+                <th className="py-4 px-4 font-medium">{t('transactions.colCustomer')}</th>
+                <th className="py-4 px-4 font-medium">{t('transactions.colItems')}</th>
+                <th className="py-4 px-4 font-medium">{t('transactions.colTotal')}</th>
+                <th className="py-4 px-4 font-medium">{t('transactions.colPayment')}</th>
               </tr>
             </thead>
             <tbody>
@@ -164,14 +165,14 @@ export default function TransactionsPage() {
                   <td colSpan={6} className="py-12 text-center text-text-secondary">
                     <div className="flex justify-center items-center">
                       <div className="animate-spin w-6 h-6 border-2 border-primary border-t-transparent rounded-full mr-3"></div>
-                      Loading transactions...
+                      {t('transactions.loadingTransactions')}
                     </div>
                   </td>
                 </tr>
               ) : filteredSales.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-12 text-center text-text-secondary">
-                    No transactions found matching your filters.
+                    {t('transactions.noTransactions')}
                   </td>
                 </tr>
               ) : (
@@ -185,13 +186,13 @@ export default function TransactionsPage() {
                       #{sale.folio ? String(sale.folio).padStart(5, '0') : sale.id?.slice(-5).toUpperCase()}
                     </td>
                     <td className="py-4 px-4 text-sm text-text-secondary">
-                      {sale.createdAt ? new Date(sale.createdAt).toLocaleString() : 'N/A'}
+                      {sale.createdAt ? new Date(sale.createdAt).toLocaleString(dateLocale) : 'N/A'}
                     </td>
                     <td className="py-4 px-4 text-sm">
-                      {sale.customerName || <span className="text-white/30 italic">Walk-in</span>}
+                      {sale.customerName || <span className="text-white/30 italic">{t('transactions.walkIn')}</span>}
                     </td>
                     <td className="py-4 px-4 text-sm">
-                      {sale.items.length} item(s)
+                      {t('transactions.itemsCount', { count: sale.items.length })}
                     </td>
                     <td className="py-4 px-4 font-medium text-primary">
                       ${sale.total.toFixed(2)}

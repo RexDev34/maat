@@ -8,6 +8,8 @@ import { Sale } from '@/lib/sales';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { getBusinessSettings, BusinessSettings } from '@/lib/business';
 import { useEffect } from 'react';
+import { useTranslation } from '@/context/LanguageContext';
+import { useAlertModal } from '@/context/AlertModalContext';
 
 interface TransactionReceiptModalProps {
   isOpen: boolean;
@@ -19,6 +21,8 @@ interface TransactionReceiptModalProps {
 export default function TransactionReceiptModal({ isOpen, onClose, sale, businessName }: TransactionReceiptModalProps) {
   const [isSharing, setIsSharing] = useState(false);
   const { user } = useAuth();
+  const { t, language } = useTranslation();
+  const { showAlert } = useAlertModal();
   const [settings, setSettings] = useState<BusinessSettings | null>(null);
 
   useEffect(() => {
@@ -30,6 +34,9 @@ export default function TransactionReceiptModal({ isOpen, onClose, sale, busines
   }, [isOpen, user?.currentBusinessId]);
 
   if (!isOpen || !sale) return null;
+
+  const dateLocale = language === 'en' ? 'en-US' : 'es-MX';
+  const folioDisplay = sale.id ? sale.id.slice(-6).toUpperCase() : String(sale.folio || '');
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
@@ -82,12 +89,12 @@ export default function TransactionReceiptModal({ isOpen, onClose, sale, busines
               )}
               <h2 className="text-2xl font-bold uppercase tracking-wider text-[#111827]">{settings?.name || businessName}</h2>
             </div>
-            <p className="text-[#6b7280] text-sm">Folio: #{sale.id ? sale.id.slice(-6).toUpperCase() : sale.folio}</p>
+            <p className="text-[#6b7280] text-sm">{t('receipt.folio', { folio: folioDisplay })}</p>
             {sale.customerName && (
-              <p className="text-[#374151] font-medium mt-2">Customer: {sale.customerName}</p>
+              <p className="text-[#374151] font-medium mt-2">{t('receipt.customer', { name: sale.customerName })}</p>
             )}
             <p className="text-[#6b7280] text-sm mt-1">
-              {sale.createdAt ? new Date(sale.createdAt).toLocaleString() : new Date().toLocaleString()}
+              {sale.createdAt ? new Date(sale.createdAt).toLocaleString(dateLocale) : new Date().toLocaleString(dateLocale)}
             </p>
           </div>
           
@@ -107,36 +114,36 @@ export default function TransactionReceiptModal({ isOpen, onClose, sale, busines
             {sale.tax > 0 && (
               <>
                 <div className="flex justify-between text-sm text-[#4b5563]">
-                  <span>Subtotal</span>
+                  <span>{t('receipt.subtotal')}</span>
                   <span>${sale.subtotal.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-sm text-[#4b5563]">
-                  <span>Tax</span>
+                  <span>{t('receipt.tax')}</span>
                   <span>${sale.tax.toFixed(2)}</span>
                 </div>
               </>
             )}
             <div className="flex justify-between font-bold text-lg">
-              <span>Total</span>
+              <span>{t('receipt.total')}</span>
               <span>${sale.total.toFixed(2)}</span>
             </div>
             <div className="flex justify-between text-sm text-[#4b5563]">
-              <span>Payment Method</span>
+              <span>{t('receipt.paymentMethod')}</span>
               <span>{sale.paymentMethod}</span>
             </div>
             <div className="flex justify-between text-sm text-[#4b5563]">
-              <span>Amount Paid</span>
+              <span>{t('receipt.amountPaid')}</span>
               <span>${sale.amountPaid.toFixed(2)}</span>
             </div>
             <div className="flex justify-between text-sm text-[#4b5563]">
-              <span>Change</span>
+              <span>{t('receipt.change')}</span>
               <span>${sale.change.toFixed(2)}</span>
             </div>
           </div>
           
           <div className="relative z-10 border-t border-[#d1d5db] pt-6 mt-2 space-y-4">
             <div className="text-center text-[#1f2937] text-sm font-medium whitespace-pre-wrap">
-              <p>{settings?.receiptFooterMessage || 'Thank you for your purchase!'}</p>
+              <p>{settings?.receiptFooterMessage || t('receipt.defaultFooter')}</p>
             </div>
             </div>
           </div>
@@ -150,7 +157,7 @@ export default function TransactionReceiptModal({ isOpen, onClose, sale, busines
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
             </svg>
-            Print
+            {t('receipt.print')}
           </button>
           <button 
             onClick={async () => {
@@ -160,7 +167,7 @@ export default function TransactionReceiptModal({ isOpen, onClose, sale, busines
                 if (!element) throw new Error("Receipt element not found in DOM");
                 
                 const canvas = await html2canvas(element, { 
-                  scale: 2,
+                  scale: 2, 
                   useCORS: true,
                   logging: false,
                   backgroundColor: '#ffffff'
@@ -168,7 +175,7 @@ export default function TransactionReceiptModal({ isOpen, onClose, sale, busines
                 
                 const imgData = canvas.toDataURL('image/png');
                 
-                const pdfWidth = 80; // 80mm typical receipt width
+                const pdfWidth = 80;
                 const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
                 
                 const pdf = new jsPDF({
@@ -185,25 +192,24 @@ export default function TransactionReceiptModal({ isOpen, onClose, sale, busines
                   try {
                     await navigator.share({
                       files: [file],
-                      title: `Receipt from ${businessName}`,
-                      text: `Here is your receipt from ${businessName}.`,
+                      title: t('receipt.shareSubject', { business: businessName }),
+                      text: t('receipt.shareBody', { business: businessName }),
                     });
                   } catch (shareError: any) {
-                    // User might have cancelled the share, or it failed.
-                    // If it's an AbortError (user cancelled), do nothing.
-                    // Otherwise fallback to download.
                     if (shareError.name !== 'AbortError') {
                       console.log("Share failed, falling back to download", shareError);
                       pdf.save(`Receipt_${(sale.id || 'FOLIO').slice(-6).toUpperCase()}.pdf`);
                     }
                   }
                 } else {
-                  // Fallback for desktop browsers without Web Share API for files
                   pdf.save(`Receipt_${(sale.id || 'FOLIO').slice(-6).toUpperCase()}.pdf`);
                 }
               } catch (error: any) {
                 console.error('Error generating PDF', error);
-                alert(`Failed to generate PDF: ${error?.message || error}`);
+                await showAlert({
+                  type: 'error',
+                  message: `Failed to generate PDF: ${error?.message || error}`
+                });
               } finally {
                 setIsSharing(false);
               }
@@ -221,7 +227,7 @@ export default function TransactionReceiptModal({ isOpen, onClose, sale, busines
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
               </svg>
             )}
-            {isSharing ? 'Generating...' : 'Share PDF'}
+            {isSharing ? t('receipt.generating') : t('receipt.sharePdf')}
           </button>
         </div>
       </div>

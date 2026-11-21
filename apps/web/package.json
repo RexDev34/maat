@@ -9,7 +9,9 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "firebase": "^10.12.2",
+    "@maat/core": "workspace:*",
+    "@maat/types": "workspace:*",
+    "firebase": "^11.10.0",
     "firebase-admin": "^14.1.0",
     "framer-motion": "^12.42.2",
     "html2canvas": "^1.4.1",

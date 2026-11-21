@@ -1,8 +1,9 @@
 "use client";
 
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { useState } from 'react';
 import UpgradeModal from './UpgradeModal';
+import { useTranslation } from '@/context/LanguageContext';
 
 interface LimitReachedModalProps {
   isOpen: boolean;
@@ -12,6 +13,7 @@ interface LimitReachedModalProps {
 
 export default function LimitReachedModal({ isOpen, onClose, resourceName }: LimitReachedModalProps) {
   const [showUpgrade, setShowUpgrade] = useState(false);
+  const { t } = useTranslation();
 
   if (!isOpen && !showUpgrade) return null;
 
@@ -39,9 +41,9 @@ export default function LimitReachedModal({ isOpen, onClose, resourceName }: Lim
           </svg>
         </div>
         
-        <h2 className="text-2xl font-bold text-foreground font-heading mb-2">Llegaste al límite</h2>
+        <h2 className="text-2xl font-bold text-foreground font-heading mb-2">{t('subscription.limitReachedTitle')}</h2>
         <p className="text-text-secondary text-sm mb-8">
-          Tu plan actual no permite crear más {resourceName ? `elementos de tipo ${resourceName}` : 'registros de este tipo'}. Actualiza a Pro para disfrutar de beneficios ilimitados y no frenar tu crecimiento.
+          {t('subscription.limitReachedDesc', { resource: resourceName || 'items' })}
         </p>
 
         <div className="flex flex-col gap-3">
@@ -49,13 +51,13 @@ export default function LimitReachedModal({ isOpen, onClose, resourceName }: Lim
             onClick={() => setShowUpgrade(true)}
             className="w-full py-3 rounded-xl bg-primary text-background font-bold hover:brightness-110 transition-all shadow-lg shadow-primary/20"
           >
-            Actualizar a Pro
+            {t('subscription.upgradeNow')}
           </button>
           <button 
             onClick={onClose}
             className="w-full py-3 rounded-xl border border-white/10 text-foreground font-medium hover:bg-white/5 transition-all"
           >
-            Más información
+            {t('subscription.moreInfo')}
           </button>
         </div>
       </motion.div>

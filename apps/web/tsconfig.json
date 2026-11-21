@@ -19,7 +19,9 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@maat/core": ["../../packages/core/src"],
+      "@maat/types": ["../../packages/types/src"]
     }
   },
   "include": [

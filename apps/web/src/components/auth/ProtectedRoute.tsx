@@ -3,11 +3,22 @@
 import { useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { Permission, hasPermission } from '@/lib/rbac';
 
-export function ProtectedRoute({ children }: { children: React.ReactNode }) {
+export function ProtectedRoute({ 
+  children,
+  requiredPermission,
+  fallbackUrl = '/admin'
+}: { 
+  children: React.ReactNode;
+  requiredPermission?: Permission;
+  fallbackUrl?: string;
+}) {
   const { user, loading } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+
+  const hasAccess = !requiredPermission || (user?.role && hasPermission(user.role, requiredPermission));
 
   useEffect(() => {
     if (!loading) {
@@ -15,9 +26,11 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
         router.push('/login');
       } else if (user.needsOnboarding && !pathname.startsWith('/onboarding')) {
         router.push('/onboarding');
+      } else if (requiredPermission && !hasAccess) {
+        router.push(fallbackUrl);
       }
     }
-  }, [user, loading, router, pathname]);
+  }, [user, loading, router, pathname, requiredPermission, hasAccess, fallbackUrl]);
 
   if (loading) {
     return (
@@ -27,7 +40,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user || (user.needsOnboarding && !pathname.startsWith('/onboarding'))) {
+  if (!user || (user.needsOnboarding && !pathname.startsWith('/onboarding')) || (requiredPermission && !hasAccess)) {
     return null;
   }
 

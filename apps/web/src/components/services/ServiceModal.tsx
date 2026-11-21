@@ -1,21 +1,24 @@
 "use client";
 
 import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { addService, updateService, uploadServiceImage, Service } from '@/lib/services';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { canCreate } from '@/lib/subscriptions';
 import LimitReachedModal from '@/components/subscription/LimitReachedModal';
+import { useTranslation } from '@/context/LanguageContext';
+import { DatePicker } from '@/components/ui/DatePicker';
 
 interface ServiceModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
-  service?: Service; // If provided, we are editing
+  service?: Service;
 }
 
 export default function ServiceModal({ isOpen, onClose, onSuccess, service }: ServiceModalProps) {
   const { user } = useAuth();
+  const { t } = useTranslation();
   
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -42,7 +45,6 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
       setEstimatedDeliveryTime(service.estimatedDeliveryTime || '');
       
       if (service.expiresAt) {
-        // Format to YYYY-MM-DD
         const date = new Date(service.expiresAt);
         setExpiresAt(date.toISOString().split('T')[0]);
       } else {
@@ -91,7 +93,7 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
     if (!user?.currentBusinessId) return;
     
     if (!name || !price) {
-      setError('Name and price are required');
+      setError(t('services.namePriceRequired'));
       return;
     }
 
@@ -158,13 +160,13 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
         className="relative w-full max-w-2xl bg-card glass-panel border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
       >
         <div className="p-6 border-b border-white/5 flex items-center justify-between sticky top-0 bg-card/80 backdrop-blur-md z-10">
-          <h2 className="text-xl font-semibold text-foreground">
-            {service ? 'Edit Service' : 'Add New Service'}
+          <h2 className="text-xl font-semibold text-foreground truncate min-w-0 pr-4">
+            {service ? t('services.modalEditTitle') : t('services.modalAddTitle')}
           </h2>
           <button 
             onClick={onClose}
             disabled={isSubmitting}
-            className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all disabled:opacity-50"
+            className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all disabled:opacity-50 shrink-0"
           >
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -185,7 +187,7 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
           <form id="service-form" onSubmit={handleSubmit} className="space-y-6">
             {/* Image Upload */}
             <div>
-              <label className="block text-sm font-medium text-text-secondary mb-2">Service Image</label>
+              <label className="block text-sm font-medium text-text-secondary mb-2">{t('services.serviceImage')}</label>
               <div 
                 onClick={() => fileInputRef.current?.click()}
                 className={`
@@ -201,7 +203,7 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
                         <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                         </svg>
-                        Change Image
+                        {t('pos.changePhoto')}
                       </span>
                     </div>
                   </>
@@ -210,7 +212,7 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
                     <svg className="w-8 h-8 mx-auto mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
                     </svg>
-                    <span className="text-sm font-medium block">Click to upload</span>
+                    <span className="text-sm font-medium block">{t('services.uploadImagePrompt')}</span>
                     <span className="text-xs opacity-70">PNG, JPG up to 5MB</span>
                   </div>
                 )}
@@ -227,22 +229,22 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="space-y-4 md:col-span-2">
                 <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-2">Service Title *</label>
+                  <label className="block text-sm font-medium text-text-secondary mb-2 min-h-[22px] flex items-center">{t('services.serviceName')}</label>
                   <input
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     required
-                    placeholder="e.g. Desbloqueo de iPhone"
+                    placeholder={t('services.serviceNamePlaceholder')}
                     className="w-full bg-input/50 border border-white/10 rounded-xl px-4 py-3 text-foreground focus:border-primary focus:ring-1 focus:ring-primary transition-all outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-text-secondary mb-2">Description</label>
+                  <label className="block text-sm font-medium text-text-secondary mb-2 min-h-[22px] flex items-center">{t('common.description')}</label>
                   <textarea
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Describe what the service includes..."
+                    placeholder={t('inventory.descriptionPlaceholder')}
                     rows={3}
                     className="w-full bg-input/50 border border-white/10 rounded-xl px-4 py-3 text-foreground focus:border-primary focus:ring-1 focus:ring-primary transition-all outline-none resize-none"
                   />
@@ -250,7 +252,7 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-2">Price ($) *</label>
+                <label className="block text-sm font-medium text-text-secondary mb-2 min-h-[22px] flex items-center">{t('services.servicePrice')}</label>
                 <div className="relative">
                   <span className="absolute left-4 top-1/2 -translate-y-1/2 text-text-secondary">$</span>
                   <input
@@ -266,42 +268,40 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-2">Estimated Duration</label>
+                <label className="block text-sm font-medium text-text-secondary mb-2 min-h-[22px] flex items-center">{t('services.estimatedDuration')}</label>
                 <input
                   type="text"
                   value={duration}
                   onChange={(e) => setDuration(e.target.value)}
-                  placeholder="e.g. 30 min, 1 hora"
+                  placeholder={t('services.durationPlaceholder')}
                   className="w-full bg-input/50 border border-white/10 rounded-xl px-4 py-3 text-foreground focus:border-primary focus:ring-1 focus:ring-primary transition-all outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-2">Estimated Delivery Time</label>
+                <label className="block text-sm font-medium text-text-secondary mb-2 min-h-[22px] flex items-center">{t('services.deliveryTime')}</label>
                 <input
                   type="text"
                   value={estimatedDeliveryTime}
                   onChange={(e) => setEstimatedDeliveryTime(e.target.value)}
-                  placeholder="e.g. 24 horas, Mismo día"
+                  placeholder={t('services.deliveryPlaceholder')}
                   className="w-full bg-input/50 border border-white/10 rounded-xl px-4 py-3 text-foreground focus:border-primary focus:ring-1 focus:ring-primary transition-all outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-text-secondary mb-2">Expiration Date (Optional)</label>
-                <input
-                  type="date"
+                <label className="block text-sm font-medium text-text-secondary mb-2 min-h-[22px] flex items-center">{t('services.expirationDate')}</label>
+                <DatePicker
                   value={expiresAt}
-                  onChange={(e) => setExpiresAt(e.target.value)}
-                  className="w-full bg-input/50 border border-white/10 rounded-xl px-4 py-3 text-foreground focus:border-primary focus:ring-1 focus:ring-primary transition-all outline-none [color-scheme:dark]"
+                  onChange={(val) => setExpiresAt(val)}
+                  placeholder={t('services.expirationDate')}
                 />
-                <p className="text-xs text-text-secondary mt-1">If set, the service will disappear after this date.</p>
               </div>
 
               <div className="md:col-span-2 flex items-center justify-between p-4 bg-white/5 border border-white/10 rounded-xl">
                 <div>
-                  <h4 className="font-medium text-foreground">¿Es una Promoción?</h4>
-                  <p className="text-sm text-text-secondary">Si se activa, el servicio tendrá un listón de "Promo" en el sistema de ventas.</p>
+                  <h4 className="font-medium text-foreground">{t('services.isPromo')}</h4>
+                  <p className="text-sm text-text-secondary">{t('services.promoDesc')}</p>
                 </div>
                 <button
                   type="button"
@@ -317,30 +317,28 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
           </form>
         </div>
 
-        <div className="p-6 border-t border-white/5 bg-card/80 backdrop-blur-md flex justify-end gap-3 sticky bottom-0">
+        <div className="p-6 border-t border-white/5 bg-card/80 backdrop-blur-md flex justify-end gap-3 sticky bottom-0 shrink-0">
           <button
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="px-5 py-2.5 rounded-xl text-sm font-medium text-text-secondary hover:text-foreground hover:bg-white/5 transition-all disabled:opacity-50"
+            className="min-w-[110px] h-11 px-5 rounded-xl text-sm font-medium text-text-secondary hover:text-foreground hover:bg-white/5 transition-all disabled:opacity-50 flex items-center justify-center text-center shrink-0"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
             form="service-form"
             disabled={isSubmitting}
-            className="px-6 py-2.5 rounded-xl text-sm font-medium bg-primary text-background hover:bg-primary/90 transition-all flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_20px_rgba(32,201,151,0.2)]"
+            className="min-w-[170px] h-11 px-6 rounded-xl text-sm font-medium bg-primary text-background hover:bg-primary/90 transition-all flex items-center justify-center text-center disabled:opacity-50 disabled:cursor-not-allowed shadow-[0_0_20px_rgba(32,201,151,0.2)] shrink-0"
           >
             {isSubmitting ? (
               <>
                 <div className="w-4 h-4 border-2 border-background border-t-transparent rounded-full animate-spin"></div>
-                Saving...
+                {t('common.saving')}
               </>
             ) : (
-              <>
-                {service ? 'Save Changes' : 'Add Service'}
-              </>
+              t('services.saveService')
             )}
           </button>
         </div>
@@ -350,7 +348,7 @@ export default function ServiceModal({ isOpen, onClose, onSuccess, service }: Se
     <LimitReachedModal 
       isOpen={isLimitReached} 
       onClose={() => setIsLimitReached(false)} 
-      resourceName="servicios" 
+      resourceName="services" 
     />
 </>
 );

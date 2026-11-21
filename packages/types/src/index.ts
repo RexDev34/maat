@@ -102,17 +102,165 @@ export interface Sale {
   syncedFrom?: 'offline';
 }
 
+export type ServiceOrderStatus = 
+  | 'RECIBIDO' 
+  | 'EN_PROCESO' 
+  | 'LISTO' 
+  | 'ENTREGADO' 
+  | 'CANCELADO';
+
+export interface DeviceData {
+  type: string;            // ej: "smartphone", "tablet", "laptop"
+  brand: string;           // ej: "Apple", "Samsung", "Xiaomi"
+  model: string;           // ej: "iPhone 13 Pro", "Galaxy A54"
+  imeiOrSerial: string;    // IMEI o número de serie
+  color: string;           // Color del equipo
+  condition: string;       // Condición física al recibir (rayones, golpes, etc.)
+  problemDescription: string; // Problema reportado por el cliente
+  accessories: string;     // Accesorios entregados (funda, cargador, cable, etc.)
+  observations?: string;   // Observaciones adicionales
+}
+
+export type ServiceOrderPaymentMethod = 'CASH' | 'CARD' | 'TRANSFER';
+
+export interface OrderPayment {
+  id: string;
+  type: 'DEPOSIT' | 'PAYMENT' | 'REFUND';
+  amount: number;
+  paymentMethod: ServiceOrderPaymentMethod;
+  registeredBy: string;
+  registeredByName: string;
+  createdAt: any;
+  notes?: string;
+  shiftId?: string;
+}
+
+export interface OrderPart {
+  productId: string;
+  productName: string;
+  quantity: number;
+  addedAt: any;
+  addedBy: string;
+  addedByName: string;
+}
+
+export type OrderEventType =
+  | 'CREATED'
+  | 'STATUS_CHANGE'
+  | 'TECH_ASSIGNED'
+  | 'TECH_UNASSIGNED'
+  | 'PART_ADDED'
+  | 'PART_REMOVED'
+  | 'PAYMENT_RECEIVED'
+  | 'REFUND_ISSUED'
+  | 'WHATSAPP_NOTICE_OPENED'
+  | 'PUBLIC_TOKEN_REGENERATED'
+  | 'PDF_GENERATED'
+  | 'CANCELLED'
+  | 'DELIVERED';
+
+export interface OrderEvent {
+  id: string;
+  type: OrderEventType;
+  description: string;
+  byUserId: string;
+  byUserName: string;
+  timestamp: any;
+  metadata?: Record<string, any>;
+}
+
 export interface ServiceOrder {
   id: string;
+  businessId: string;
+  folio: string;               // Legible: ej. "OS-000123"
+  folioNumber: number;         // Secuencia numérica: 123
   customerId: string;
-  items: { description: string; deviceInfo?: string; serviceId?: string; price: number }[];
-  status: 'recibido' | 'en_proceso' | 'listo' | 'entregado' | 'cancelado';
-  statusHistory: { status: string; at: any; byUserId: string }[];
-  total: number;
-  notes: string;
+  customerName: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  consentWhatsApp: boolean;    // Consentimiento para avisos
+  device: DeviceData;
+  serviceId?: string;          // Opcional del catálogo
+  serviceName?: string;
+  suggestedPrice?: number;     // Precio sugerido del catálogo
+  totalQuoted: number;         // Cotización acordada
+  amountPaid: number;          // Total cobrado a la fecha
+  balanceDue: number;          // totalQuoted - amountPaid
+  payments: OrderPayment[];
+  status: ServiceOrderStatus;
+  assignedTechId?: string;
+  assignedTechName?: string;
+  parts: OrderPart[];
+  publicTrackingToken: string;
+  publicTrackingTokenCreatedAt: any;
+  warrantyDays: number;        // Por defecto 30 días
+  deliveredAt?: any;
+  warrantyEndsAt?: any;
+  cancelledAt?: any;
+  cancelReason?: string;
   remissionPdfUrl?: string;
+  pdfGeneratedAt?: any;
+  pdfHash?: string;
+  pdfDeletedAt?: any;
+  history: OrderEvent[];
   createdAt: any;
   updatedAt: any;
+}
+
+export interface OrderFinancials {
+  orderId: string;
+  businessId: string;
+  partsCost: {
+    productId: string;
+    productName: string;
+    quantity: number;
+    unitCost: number;
+    totalCost: number;
+  }[];
+  totalPartsCost: number;
+  totalQuoted: number;
+  totalCollected: number;
+  netProfit: number;
+  updatedAt: any;
+}
+
+export interface CashShiftMovement {
+  id: string;
+  type: 'DEPOSIT' | 'PAYMENT' | 'REFUND' | 'SALE';
+  amount: number;
+  orderId?: string;
+  saleId?: string;
+  notes?: string;
+  createdAt: any;
+}
+
+export interface CashShift {
+  id: string;
+  businessId: string;
+  cashierId: string;
+  cashierName: string;
+  status: 'OPEN' | 'CLOSED';
+  initialAmount: number;
+  currentBalance: number;
+  serviceIncome: number;
+  serviceRefunds: number;
+  salesIncome: number;
+  openedAt: any;
+  closedAt?: any;
+  movements?: CashShiftMovement[];
+}
+
+export interface PublicOrderTracking {
+  status: ServiceOrderStatus;
+  brand: string;
+  model: string;
+  customerName: string;
+  balanceDue: number;
+  statusHistory: {
+    status: ServiceOrderStatus;
+    timestamp: any;
+    label: string;
+  }[];
 }
 
 export interface Conversation {
@@ -155,3 +303,5 @@ export interface MarketplaceIndex {
   isPublic: boolean;
   updatedAt: any;
 }
+
+export * from './ai-chat';

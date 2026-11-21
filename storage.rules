@@ -2,9 +2,21 @@ rules_version = '2';
 
 service firebase.storage {
   match /b/{bucket}/o {
-    match /{allPaths=**} {
-      // Basic security for now
-      allow read, write: if request.auth != null;
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Isolated per-business files (receipts, service order pdfs, logos, attachments)
+    match /businesses/{businessId}/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() &&
+        request.resource.size < 15 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/.*|application/pdf|text/.*');
+    }
+
+    // Default deny for any paths outside standard namespaces
+    match /{allOtherPaths=**} {
+      allow read, write: if false;
     }
   }
 }

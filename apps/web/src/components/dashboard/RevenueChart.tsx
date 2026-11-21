@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { Sale } from '@/lib/sales';
+import { useTranslation } from '@/context/LanguageContext';
 
 interface RevenueChartProps {
   sales: Sale[];
@@ -11,6 +12,7 @@ interface RevenueChartProps {
 type Timeframe = '7d' | '30d' | '12m' | 'all';
 
 export function RevenueChart({ sales }: RevenueChartProps) {
+  const { t, language } = useTranslation();
   const [timeframe, setTimeframe] = useState<Timeframe>('7d');
   const [mounted, setMounted] = useState(false);
 
@@ -43,10 +45,10 @@ export function RevenueChart({ sales }: RevenueChartProps) {
       
       if (timeframe === '7d' || timeframe === '30d') {
         // Group by day: YYYY-MM-DD
-        key = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        key = d.toLocaleDateString(language === 'en' ? 'en-US' : 'es-MX', { month: 'short', day: 'numeric' });
       } else if (timeframe === '12m' || timeframe === 'all') {
         // Group by month
-        key = d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+        key = d.toLocaleDateString(language === 'en' ? 'en-US' : 'es-MX', { month: 'short', year: 'numeric' });
       }
       
       grouped.set(key, (grouped.get(key) || 0) + sale.total);
@@ -58,14 +60,14 @@ export function RevenueChart({ sales }: RevenueChartProps) {
       for (let i = days - 1; i >= 0; i--) {
         const d = new Date();
         d.setDate(d.getDate() - i);
-        const k = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        const k = d.toLocaleDateString(language === 'en' ? 'en-US' : 'es-MX', { month: 'short', day: 'numeric' });
         result.push({ name: k, total: grouped.get(k) || 0 });
       }
     } else if (timeframe === '12m') {
       for (let i = 11; i >= 0; i--) {
         const d = new Date();
         d.setMonth(d.getMonth() - i);
-        const k = d.toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+        const k = d.toLocaleDateString(language === 'en' ? 'en-US' : 'es-MX', { month: 'short', year: 'numeric' });
         result.push({ name: k, total: grouped.get(k) || 0 });
       }
     } else {
@@ -75,16 +77,16 @@ export function RevenueChart({ sales }: RevenueChartProps) {
     }
 
     return result;
-  }, [sales, timeframe]);
+  }, [sales, timeframe, language]);
 
   if (!mounted) {
-    return <div className="h-full min-h-[300px] w-full bg-white/5 animate-pulse rounded-lg flex items-center justify-center text-text-secondary text-sm">Loading chart...</div>;
+    return <div className="h-full min-h-[300px] w-full bg-white/5 animate-pulse rounded-lg flex items-center justify-center text-text-secondary text-sm">{t('common.loading')}</div>;
   }
 
   return (
     <div className="h-full flex flex-col">
       <div className="flex justify-between items-center mb-6">
-        <h3 className="text-lg font-medium">Revenue Overview</h3>
+        <h3 className="text-lg font-medium">{t('dashboard.revenueChartTitle')}</h3>
         <div className="flex bg-white/5 rounded-lg p-1">
           {(['7d', '30d', '12m', 'all'] as Timeframe[]).map(t => (
             <button

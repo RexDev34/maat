@@ -5,7 +5,10 @@
   "main": "index.js",
   "scripts": {
     "dev": "concurrently \"turbo run dev\" \"firebase emulators:start\"",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "turbo run test",
+    "deploy:firestore": "firebase deploy --only firestore:rules,firestore:indexes",
+    "deploy:ai": "firebase deploy --only functions:createConversation,functions:sendCustomerMessage,functions:commitAIReply,functions:sendAdminMessage,functions:setControlMode,functions:assignConversation,functions:resolveConversation,functions:updateAIConfig,functions:manageAIKnowledge,functions:searchProducts,functions:getProductDetails,functions:checkStock,functions:getProductPrice,functions:checkCompatibility,functions:searchServices,functions:checkServiceAvailability,functions:getBusinessInfo,functions:summarizeConversation,functions:suggestResponse,functions:analyzeCustomerRequest,functions:registerDeviceToken,functions:checkPdfRetention",
+    "deploy:all-ai": "firebase deploy --only firestore:rules,firestore:indexes,functions:createConversation,functions:sendCustomerMessage,functions:commitAIReply,functions:sendAdminMessage,functions:setControlMode,functions:assignConversation,functions:resolveConversation,functions:updateAIConfig,functions:manageAIKnowledge,functions:searchProducts,functions:getProductDetails,functions:checkStock,functions:getProductPrice,functions:checkCompatibility,functions:searchServices,functions:checkServiceAvailability,functions:getBusinessInfo,functions:summarizeConversation,functions:suggestResponse,functions:analyzeCustomerRequest,functions:registerDeviceToken,functions:checkPdfRetention"
   },
   "keywords": [],
   "author": "",
@@ -19,6 +22,7 @@
   },
   "type": "module",
   "devDependencies": {
+    "concurrently": "^10.0.7",
     "turbo": "^2.10.5"
   }
 }

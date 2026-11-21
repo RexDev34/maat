@@ -127,6 +127,27 @@ export const processSale = async (
 ): Promise<string> => {
   if (!businessId || cartItems.length === 0) throw new Error("Invalid sale data");
 
+  // 1. Consolidate identical items in cart to prevent duplicate transaction document locks (DAT-01)
+  const consolidatedMap = new Map<string, CartItem>();
+  for (const item of cartItems) {
+    const key = item.product.id || `${item.product.name}_${item.product.price}`;
+    if (consolidatedMap.has(key)) {
+      consolidatedMap.get(key)!.quantity += item.quantity;
+    } else {
+      consolidatedMap.set(key, { ...item });
+    }
+  }
+  const uniqueCartItems = Array.from(consolidatedMap.values());
+
+  // Check for active open cash shift (DAT-02)
+  const shiftsRef = collection(db, `businesses/${businessId}/cashShifts`);
+  const openShiftQuery = query(shiftsRef, where('status', '==', 'OPEN'), limit(1));
+  const openShiftSnap = await getDocs(openShiftQuery);
+  const activeShiftRef = !openShiftSnap.empty ? openShiftSnap.docs[0].ref : null;
+
+  const notificationsToSend: Array<{ type: 'LOW_STOCK' | 'SALE'; title: string; message: string; link: string }> = [];
+  let calculatedFinalTotal = 0;
+
   const saleId = await runTransaction(db, async (transaction) => {
     // 0. Get current folio
     const metadataRef = doc(db, `businesses/${businessId}/metadata`, 'sales');
@@ -137,22 +158,23 @@ export const processSale = async (
     }
 
     // 1. Filter out services and prepare product references
-    const physicalProducts = cartItems.filter(item => !item.product.isService);
+    const physicalProducts = uniqueCartItems.filter(item => !item.product.isService);
     const productRefs = physicalProducts.map(item => 
       doc(db, `businesses/${businessId}/products`, item.product.id!)
     );
     
-    const productDocs = await Promise.all(
-      productRefs.map(ref => transaction.get(ref))
-    );
+    const [productDocs, activeShiftDoc] = await Promise.all([
+      Promise.all(productRefs.map(ref => transaction.get(ref))),
+      activeShiftRef ? transaction.get(activeShiftRef) : Promise.resolve(null),
+    ]);
 
     const saleItems = [];
     let subtotal = 0;
     let productDocIndex = 0;
 
     // 2. Check stock and calculate totals securely from the DB data
-    for (let i = 0; i < cartItems.length; i++) {
-      const cartItem = cartItems[i];
+    for (let i = 0; i < uniqueCartItems.length; i++) {
+      const cartItem = uniqueCartItems[i];
       
       if (cartItem.product.isService) {
         // Services don't need stock checking
@@ -205,16 +227,27 @@ export const processSale = async (
       });
       
       if (newStock <= 5 && dbProduct.stock > 5) {
-        createNotification(businessId, 'LOW_STOCK', 'Low Stock Alert', `Product ${dbProduct.name} is running low (${newStock} left).`, '/admin/inventory');
+        notificationsToSend.push({
+          type: 'LOW_STOCK',
+          title: 'Low Stock Alert',
+          message: `Product ${dbProduct.name} is running low (${newStock} left).`,
+          link: '/admin/inventory'
+        });
       } else if (newStock <= 0 && dbProduct.stock > 0) {
-        createNotification(businessId, 'LOW_STOCK', 'Out of Stock', `Product ${dbProduct.name} is completely out of stock!`, '/admin/inventory');
+        notificationsToSend.push({
+          type: 'LOW_STOCK',
+          title: 'Out of Stock',
+          message: `Product ${dbProduct.name} is completely out of stock!`,
+          link: '/admin/inventory'
+        });
       }
     }
 
+    const finalTotal = subtotal + tax;
+    calculatedFinalTotal = finalTotal;
+
     // 4. Create the sale document
     const salesCollectionRef = doc(collection(db, `businesses/${businessId}/sales`));
-    
-    const finalTotal = subtotal + tax;
 
     const saleRecord: Sale = {
       folio: nextFolio,
@@ -234,24 +267,55 @@ export const processSale = async (
     if (receiptUrl) saleRecord.receiptUrl = receiptUrl;
 
     transaction.set(salesCollectionRef, saleRecord);
-    
     transaction.set(metadataRef, { lastFolio: nextFolio }, { merge: true });
-    
-    // Large sale notification
-    if (finalTotal >= 100) {
-      createNotification(businessId, 'SALE', 'Large Sale Completed', `A sale of $${finalTotal.toFixed(2)} was just processed.`, '/admin/transactions');
+
+    // 5. Update cash shift if one is currently open (DAT-02)
+    if (activeShiftDoc && activeShiftDoc.exists() && activeShiftDoc.data().status === 'OPEN') {
+      const shiftData = activeShiftDoc.data();
+      const isCash = paymentMethod === 'CASH';
+      const newShiftBalance = isCash
+        ? (shiftData.currentBalance || 0) + finalTotal
+        : (shiftData.currentBalance || 0);
+      const newSalesIncome = (shiftData.salesIncome || 0) + finalTotal;
+      const movements = shiftData.movements || [];
+
+      movements.push({
+        id: `mov_pos_${Date.now()}`,
+        type: 'SALE',
+        amount: finalTotal,
+        notes: `Venta POS #${nextFolio} (${paymentMethod})`,
+        createdAt: new Date(),
+      });
+
+      transaction.update(activeShiftDoc.ref, {
+        currentBalance: newShiftBalance,
+        salesIncome: newSalesIncome,
+        movements,
+        updatedAt: serverTimestamp(),
+      });
     }
-    
+
     return salesCollectionRef.id;
   });
+
+  // Notifications triggered outside the transaction retry loop
+  for (const n of notificationsToSend) {
+    createNotification(businessId, n.type, n.title, n.message, n.link);
+  }
+
+  if (calculatedFinalTotal >= 100) {
+    createNotification(businessId, 'SALE', 'Large Sale Completed', `A sale of $${calculatedFinalTotal.toFixed(2)} was just processed.`, '/admin/transactions');
+  }
 
   // Invalidate caches
   invalidateCache(`sales_${businessId}`);
   if (customerId) {
     invalidateCache(`sales_${businessId}_customer_${customerId}`);
   }
-  // Also invalidate products cache since stock was reduced
+  // Also invalidate products and cash shift caches
   invalidateCache(`products_${businessId}`);
+  invalidateCache(`cash_shift_active_${businessId}`);
+  invalidateCache(`cash_shift_${businessId}`);
 
   return saleId;
 };

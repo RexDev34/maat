@@ -8,9 +8,13 @@ import CustomerDetailsModal from '@/components/customers/CustomerDetailsModal';
 import { canCreate } from '@/lib/subscriptions';
 import LimitReachedModal from '@/components/subscription/LimitReachedModal';
 import { PhoneInput } from '@/components/ui/PhoneInput';
+import { useTranslation } from '@/context/LanguageContext';
+import { useAlertModal } from '@/context/AlertModalContext';
 
 export default function CustomersPage() {
   const { user } = useAuth();
+  const { t } = useTranslation();
+  const { showConfirm } = useAlertModal();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -64,7 +68,11 @@ export default function CustomersPage() {
 
   const handleDelete = async (customerId: string) => {
     if (!user?.currentBusinessId || !customerId) return;
-    if (confirm("Are you sure you want to delete this customer?")) {
+    const confirmed = await showConfirm({
+      message: t('customers.confirmDelete'),
+      isDestructive: true,
+    });
+    if (confirmed) {
       await deleteCustomer(user.currentBusinessId, customerId);
       fetchCustomers();
     }
@@ -112,17 +120,17 @@ export default function CustomersPage() {
       {/* Header section */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h1 className="text-3xl font-heading font-semibold">Customers</h1>
-          <p className="text-text-secondary mt-1">Manage your clients and view their history.</p>
+          <h1 className="text-3xl font-heading font-semibold">{t('customers.title')}</h1>
+          <p className="text-text-secondary mt-1">{t('customers.subtitle')}</p>
         </div>
         <button 
           onClick={handleCreate}
-          className="bg-primary text-background font-semibold py-2.5 px-5 rounded-xl hover:shadow-[0_0_15px_rgba(32,201,151,0.3)] transition-all flex items-center gap-2"
+          className="min-w-[170px] h-11 bg-primary text-background font-semibold px-5 rounded-xl hover:shadow-[0_0_15px_rgba(32,201,151,0.3)] transition-all flex items-center justify-center gap-2 shrink-0"
         >
-          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg className="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
           </svg>
-          Add Customer
+          <span className="truncate">{t('customers.addCustomer')}</span>
         </button>
       </div>
 
@@ -134,7 +142,7 @@ export default function CustomersPage() {
           </svg>
           <input 
             type="text" 
-            placeholder="Search by name, email or phone..."
+            placeholder={t('customers.searchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full bg-input/50 border border-white/5 rounded-xl pl-10 pr-4 py-2.5 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all"
@@ -148,10 +156,10 @@ export default function CustomersPage() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/5 bg-white/[0.02]">
-                <th className="px-6 py-4 font-medium text-text-secondary text-sm">Customer Name</th>
-                <th className="px-6 py-4 font-medium text-text-secondary text-sm">Contact Info</th>
-                <th className="px-6 py-4 font-medium text-text-secondary text-sm">Address</th>
-                <th className="px-6 py-4 font-medium text-text-secondary text-sm text-right">Actions</th>
+                <th className="px-6 py-4 font-medium text-text-secondary text-sm">{t('customers.colName')}</th>
+                <th className="px-6 py-4 font-medium text-text-secondary text-sm">{t('customers.colContact')}</th>
+                <th className="px-6 py-4 font-medium text-text-secondary text-sm">{t('customers.colAddress')}</th>
+                <th className="px-6 py-4 font-medium text-text-secondary text-sm text-right">{t('customers.colActions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -160,14 +168,14 @@ export default function CustomersPage() {
                   <td colSpan={4} className="px-6 py-8 text-center text-text-secondary">
                     <div className="animate-pulse flex flex-col items-center gap-2">
                       <div className="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
-                      Loading customers...
+                      {t('customers.loadingCustomers')}
                     </div>
                   </td>
                 </tr>
               ) : filteredCustomers.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="px-6 py-12 text-center text-text-secondary">
-                    No customers found. Click "Add Customer" to create one.
+                    {t('customers.noCustomers')}
                   </td>
                 </tr>
               ) : (
@@ -234,11 +242,11 @@ export default function CustomersPage() {
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
               className="relative w-full max-w-lg bg-card glass-panel border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
             >
-              <div className="p-6 border-b border-white/5 flex items-center justify-between sticky top-0 bg-card/80 backdrop-blur-md z-10">
-                <h2 className="text-xl font-semibold text-foreground">
-                  {editingCustomer ? 'Edit Customer' : 'Add New Customer'}
+              <div className="p-6 border-b border-white/5 flex items-center justify-between sticky top-0 bg-card/80 backdrop-blur-md z-10 shrink-0">
+                <h2 className="text-xl font-semibold text-foreground truncate min-w-0 pr-4">
+                  {editingCustomer ? t('customers.modalEditTitle') : t('customers.modalAddTitle')}
                 </h2>
-                <button onClick={() => setIsModalOpen(false)} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all">
+                <button onClick={() => setIsModalOpen(false)} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all shrink-0">
                   <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                   </svg>
@@ -253,36 +261,36 @@ export default function CustomersPage() {
                 )}
                 <form id="customerForm" onSubmit={handleSave} className="space-y-4">
                   <div>
-                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Full Name *</label>
-                    <input required type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" placeholder="John Doe" />
+                    <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.fullName')}</label>
+                    <input required type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full h-11 bg-input/50 border border-white/5 rounded-xl px-4 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all text-sm outline-none" placeholder="John Doe" />
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-medium text-text-secondary mb-1.5">Email</label>
-                      <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" placeholder="john@example.com" />
+                      <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.email')}</label>
+                      <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full h-11 bg-input/50 border border-white/5 rounded-xl px-4 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all text-sm outline-none" placeholder="john@example.com" />
                     </div>
                     <div>
-                      <label className="block text-sm font-medium text-text-secondary mb-1.5">Phone</label>
+                      <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.phone')}</label>
                       <PhoneInput value={phone} onChange={setPhone} placeholder="55 1234 5678" />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Address</label>
-                    <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all" placeholder="123 Main St, City" />
+                    <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.address')}</label>
+                    <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full h-11 bg-input/50 border border-white/5 rounded-xl px-4 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all text-sm outline-none" placeholder="123 Main St, City" />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-text-secondary mb-1.5">Notes</label>
-                    <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none" placeholder="Any special requirements..." />
+                    <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.notes')}</label>
+                    <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-2.5 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none text-sm outline-none" placeholder="Any special requirements..." />
                   </div>
                 </form>
               </div>
 
               <div className="p-6 border-t border-white/5 bg-card/80 backdrop-blur-md flex justify-end gap-3 shrink-0">
-                <button type="button" onClick={() => setIsModalOpen(false)} disabled={saving} className="px-5 py-2.5 rounded-xl font-medium text-text-secondary hover:text-foreground hover:bg-white/5 transition-all">
-                  Cancel
+                <button type="button" onClick={() => setIsModalOpen(false)} disabled={saving} className="min-w-[110px] h-11 px-5 rounded-xl font-medium text-text-secondary hover:text-foreground hover:bg-white/5 transition-all flex items-center justify-center text-center">
+                  {t('common.cancel')}
                 </button>
-                <button type="submit" form="customerForm" disabled={saving} className="bg-gradient-to-r from-primary to-accent text-background font-semibold py-2.5 px-6 rounded-xl hover:shadow-[0_0_20px_rgba(32,201,151,0.4)] hover:-translate-y-0.5 transition-all disabled:opacity-50">
-                  {saving ? 'Saving...' : 'Save Customer'}
+                <button type="submit" form="customerForm" disabled={saving} className="min-w-[165px] h-11 bg-gradient-to-r from-primary to-accent text-background font-semibold px-6 rounded-xl hover:shadow-[0_0_20px_rgba(32,201,151,0.4)] transition-all disabled:opacity-50 flex items-center justify-center text-center">
+                  {saving ? t('common.saving') : t('customers.saveCustomer')}
                 </button>
               </div>
             </motion.div>
@@ -304,7 +312,7 @@ export default function CustomersPage() {
       <LimitReachedModal 
         isOpen={isLimitReached} 
         onClose={() => setIsLimitReached(false)} 
-        resourceName="clientes" 
+        resourceName="customers" 
       />
     </div>
   );

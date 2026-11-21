@@ -2,103 +2,181 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Auth helpers
+
     function isAuthenticated() {
       return request.auth != null;
     }
-    
-    // Check if user is the business owner
+
+    function topLevelMemberPath(bid, uid) {
+      return /databases/$(database)/documents/businessMembers/$(bid + '_' + uid);
+    }
+
+    function hasActiveTopLevelMembership(bid) {
+      return exists(topLevelMemberPath(bid, request.auth.uid)) &&
+        get(topLevelMemberPath(bid, request.auth.uid)).data.status == 'active';
+    }
+
+    function hasActiveEmployeeRecord(bid) {
+      return exists(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.get('isActive', true) != false;
+    }
+
+    function hasActiveMemberRecord(bid) {
+      return exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.get('status', 'active') == 'active';
+    }
+
     function isBusinessOwner(bid) {
       return isAuthenticated() && (
-        (exists(/databases/$(database)/documents/businesses/$(bid)) && 
+        (exists(/databases/$(database)/documents/businesses/$(bid)) &&
          get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid) ||
-        (exists(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)) && 
-         (get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role == 'OWNER' ||
-          get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role == 'owner')) ||
-        (exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)) && 
-         (get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role == 'OWNER' ||
-          get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role == 'owner'))
+        (hasActiveEmployeeRecord(bid) &&
+         get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role in ['OWNER', 'owner']) ||
+        (hasActiveMemberRecord(bid) &&
+         get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role in ['OWNER', 'owner']) ||
+        (hasActiveTopLevelMembership(bid) &&
+         get(topLevelMemberPath(bid, request.auth.uid)).data.role in ['OWNER', 'owner'])
       );
     }
 
-    // Member check (Owner or employee/member)
     function isMember(bid) {
       return isAuthenticated() && (
-        isBusinessOwner(bid) ||
-        exists(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)) ||
-        exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid))
+        (exists(/databases/$(database)/documents/businesses/$(bid)) &&
+         get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid) ||
+        hasActiveTopLevelMembership(bid) ||
+        hasActiveEmployeeRecord(bid) ||
+        hasActiveMemberRecord(bid)
       );
     }
-    
-    // Role check
+
     function getRole(bid) {
-      return (exists(/databases/$(database)/documents/businesses/$(bid)) && 
+      return (exists(/databases/$(database)/documents/businesses/$(bid)) &&
               get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
         ? 'OWNER'
-        : (exists(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid))
-          ? get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role
-          : (exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid))
-            ? get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role
-            : null));
+        : (hasActiveTopLevelMembership(bid)
+          ? get(topLevelMemberPath(bid, request.auth.uid)).data.role
+          : (hasActiveEmployeeRecord(bid)
+            ? get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role
+            : (hasActiveMemberRecord(bid)
+              ? get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role
+              : null)));
     }
 
     function isStaff(bid) {
-      return isBusinessOwner(bid) || 
+      return isBusinessOwner(bid) ||
         getRole(bid) in ['ADMIN', 'MANAGER', 'CASHIER', 'admin', 'manager', 'cashier', 'staff', 'OWNER', 'owner'];
     }
 
-    // Users collection (public profile or own data)
+    function isAdminOrOwner(bid) {
+      return isBusinessOwner(bid) ||
+        getRole(bid) in ['OWNER', 'ADMIN', 'owner', 'admin'];
+    }
+
+    function isManagerOrAbove(bid) {
+      return isBusinessOwner(bid) ||
+        getRole(bid) in ['OWNER', 'ADMIN', 'MANAGER', 'owner', 'admin', 'manager'];
+    }
+
+    function isConversationCustomer(bid, conversationId) {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/businesses/$(bid)/conversations/$(conversationId)) &&
+        get(/databases/$(database)/documents/businesses/$(bid)/conversations/$(conversationId)).data.customerId == request.auth.uid;
+    }
+
+    // Users collection and FCM device tokens
     match /users/{userId} {
-      allow read: if isAuthenticated();
+      allow read: if isAuthenticated() && request.auth.uid == userId;
       allow write: if isAuthenticated() && request.auth.uid == userId;
+
+      match /deviceTokens/{tokenId} {
+        allow read, write, delete: if isAuthenticated() && request.auth.uid == userId;
+      }
+    }
+
+    // Top-level canonical businessMembers collection: businessMembers/{businessId}_{uid}
+    match /businessMembers/{memberDocId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isMember(resource.data.businessId)
+      );
+      allow create, update: if isAuthenticated() &&
+        request.resource.data.businessId is string &&
+        isAdminOrOwner(request.resource.data.businessId);
+      allow delete: if isAuthenticated() &&
+        isAdminOrOwner(resource.data.businessId);
+    }
+
+    // Top-level supportAssignments collection (written via Cloud Functions or authorized managers)
+    match /supportAssignments/{assignmentId} {
+      allow read: if isAuthenticated() && isMember(resource.data.businessId);
+      allow create, update: if isAuthenticated() &&
+        request.resource.data.businessId is string &&
+        isManagerOrAbove(request.resource.data.businessId);
+      allow delete: if false;
     }
 
     // Business Types (Read only for all authenticated users)
     match /businessTypes/{typeId} {
       allow read: if isAuthenticated();
-      allow write: if false; // Only super-admin or via functions
+      allow write: if false;
     }
 
     // Marketplace Index (Publicly readable)
     match /marketplaceIndex/{bid} {
       allow read: if true;
-      allow write: if false; // Maintained by Cloud Functions
+      allow write: if false;
     }
 
     // Invites collection (top-level)
     match /invites/{inviteId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
-      allow update, delete: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+        request.resource.data.businessId is string &&
+        isAdminOrOwner(request.resource.data.businessId);
+      allow update: if false; // Invitation redemption handled securely by server/Cloud Functions
+      allow delete: if isAuthenticated() && isAdminOrOwner(resource.data.businessId);
+    }
+
+    // Public Order Tracking index
+    match /publicTracking/{token} {
+      allow read: if true;
+      allow write: if isAuthenticated() &&
+        request.resource.data.businessId is string &&
+        isMember(request.resource.data.businessId);
     }
 
     // Business Data (Multi-tenant core)
     match /businesses/{bid} {
-      // Any authenticated user can create a business if setting themselves as owner
       allow create: if isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
-      
-      // Members and owners can read
       allow read: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isMember(bid));
-      
-      // Owners can update or delete
       allow update, delete: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isBusinessOwner(bid));
+
+      // Metadata subcollection (folios)
+      match /metadata/{docId} {
+        allow read: if isMember(bid);
+        allow create: if isMember(bid) &&
+          request.resource.data.lastFolio is number &&
+          request.resource.data.lastFolio >= 0;
+        allow update: if isMember(bid) &&
+          request.resource.data.lastFolio is number &&
+          request.resource.data.lastFolio >= resource.data.lastFolio;
+        allow delete: if false;
+      }
 
       // Employee Subcollection
       match /employees/{employeeId} {
         allow read: if isMember(bid);
         allow write: if isAuthenticated() && (
-          isBusinessOwner(bid) || 
-          (get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid) ||
-          (employeeId == request.auth.uid && request.resource.data.role == 'OWNER')
+          isBusinessOwner(bid) ||
+          (get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
         );
       }
 
-      // Member Subcollection (alias/legacy)
+      // Member Subcollection
       match /members/{userId} {
         allow read: if isMember(bid);
         allow write: if isAuthenticated() && (
-          isBusinessOwner(bid) || 
+          isBusinessOwner(bid) ||
           (get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
         );
       }
@@ -131,6 +209,22 @@ service cloud.firestore {
       match /serviceOrders/{orderId} {
         allow read: if isMember(bid);
         allow write: if isMember(bid);
+
+        match /financials/{financialId} {
+          allow read, write: if isAuthenticated() && isAdminOrOwner(bid);
+        }
+      }
+
+      // Inventory Movements Subcollection
+      match /inventoryMovements/{movementId} {
+        allow read: if isMember(bid);
+        allow write: if isMember(bid);
+      }
+
+      // Cash Shifts Subcollection
+      match /cashShifts/{shiftId} {
+        allow read: if isMember(bid);
+        allow write: if isMember(bid);
       }
 
       // Notifications Subcollection
@@ -139,21 +233,120 @@ service cloud.firestore {
         allow write: if isMember(bid);
       }
 
-      // Conversations Subcollection
+      // AI Configuration: businesses/{businessId}/aiConfig/assistant
+      // Customers can never read or modify AI configuration. Only active staff can read; only Owner/Admin can modify.
+      match /aiConfig/{configId} {
+        allow read: if isStaff(bid);
+        allow write: if isAdminOrOwner(bid) &&
+          request.resource.data.businessId == bid &&
+          request.resource.data.enabled is bool &&
+          request.resource.data.temperature >= 0 &&
+          request.resource.data.temperature <= 1;
+      }
+
+      // AI Dynamic Knowledge Base: businesses/{businessId}/aiKnowledge/{knowledgeId}
+      match /aiKnowledge/{knowledgeId} {
+        allow read: if isStaff(bid);
+        allow create, update: if isAdminOrOwner(bid) &&
+          request.resource.data.businessId == bid;
+        allow delete: if isAdminOrOwner(bid);
+      }
+
+      // Conversations Subcollection: businesses/{businessId}/conversations/{conversationId}
       match /conversations/{conversationId} {
-        allow read: if isMember(bid);
-        allow write: if isMember(bid);
-        
+        // Staff of this business can read all conversations in their business;
+        // Customers can read ONLY their own conversations.
+        allow read: if isStaff(bid) ||
+          (isAuthenticated() && resource.data.customerId == request.auth.uid && resource.data.businessId == bid);
+
+        // Customers may create their own conversation in AI_ACTIVE mode with controlVersion == 1 and assignedAdminId == null;
+        // Staff may also create conversations for customers in their business.
+        allow create: if isAuthenticated() &&
+          request.resource.data.businessId == bid &&
+          request.resource.data.status in ['open', 'pending'] &&
+          (
+            isStaff(bid) ||
+            (
+              request.resource.data.customerId == request.auth.uid &&
+              request.resource.data.controlMode == 'AI_ACTIVE' &&
+              request.resource.data.controlVersion == 1 &&
+              request.resource.data.assignedAdminId == null
+            )
+          );
+
+        // Customers must NEVER change controlMode, controlVersion, assignedAdminId, or businessId.
+        // Sensitive state changes go through Cloud Functions or authorized staff of the business.
+        allow update: if isAuthenticated() &&
+          request.resource.data.businessId == bid &&
+          request.resource.data.customerId == resource.data.customerId &&
+          (
+            isStaff(bid) ||
+            (
+              resource.data.customerId == request.auth.uid &&
+              request.resource.data.controlMode == resource.data.controlMode &&
+              request.resource.data.controlVersion == resource.data.controlVersion &&
+              request.resource.data.assignedAdminId == resource.data.assignedAdminId &&
+              request.resource.data.status == resource.data.status
+            )
+          );
+
+        allow delete: if false;
+
+        // Conversation Messages: businesses/{businessId}/conversations/{conversationId}/messages/{messageId}
         match /messages/{messageId} {
-          allow read: if isMember(bid);
-          allow write: if isMember(bid);
+          allow read: if isStaff(bid) || isConversationCustomer(bid, conversationId);
+
+          // Clients can never directly forge AI messages (senderType == 'AI' is restricted to Cloud Functions / verified commit workflow).
+          // Customers can only create CUSTOMER messages authored by themselves in their own conversation.
+          // Staff can only create ADMIN or SYSTEM messages authored by themselves in their business.
+          allow create: if isAuthenticated() &&
+            request.resource.data.businessId == bid &&
+            request.resource.data.conversationId == conversationId &&
+            request.resource.data.senderId == request.auth.uid &&
+            (
+              (
+                isConversationCustomer(bid, conversationId) &&
+                request.resource.data.senderType == 'CUSTOMER'
+              ) ||
+              (
+                isStaff(bid) &&
+                request.resource.data.senderType in ['ADMIN', 'SYSTEM']
+              )
+            );
+
+          allow update, delete: if false;
         }
       }
 
-      // Stats Subcollection (Read only from client)
+      // Private Administrator Copilot Sessions: businesses/{businessId}/adminSessions/{sessionId}
+      // Strictly isolated from customers. Only active staff of the business can access.
+      match /adminSessions/{sessionId} {
+        allow read: if isStaff(bid);
+        allow create, update: if isStaff(bid) &&
+          request.resource.data.businessId == bid &&
+          request.resource.data.adminId == request.auth.uid;
+        allow delete: if isAdminOrOwner(bid);
+
+        match /messages/{messageId} {
+          allow read: if isStaff(bid);
+          allow create: if isStaff(bid) &&
+            request.resource.data.businessId == bid &&
+            request.resource.data.sessionId == sessionId;
+          allow update, delete: if false;
+        }
+      }
+
+      // AI Usage & Analytics: businesses/{businessId}/aiUsage/{usageId}
+      // Read-only for business staff; written exclusively by backend Cloud Functions / Admin SDK.
+      match /aiUsage/{usageId} {
+        allow read: if isStaff(bid);
+        allow write: if false;
+      }
+
+      // Stats Subcollection (Accessible to business staff)
       match /stats/{period} {
         allow read: if isMember(bid);
-        allow write: if false; // Written by Cloud Functions
+        allow write: if isMember(bid);
       }
     }
   }

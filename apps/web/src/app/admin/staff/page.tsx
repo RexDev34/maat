@@ -2,28 +2,34 @@
 
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { getEmployees, Employee, updateEmployeeRole, toggleEmployeeStatus, removeEmployee, transferEmployeeBranch } from '@/lib/staff';
+import { getEmployees, Employee, updateEmployeeRole, toggleEmployeeStatus, transferEmployeeBranch } from '@/lib/staff';
 import { hasPermission, Role } from '@/lib/rbac';
 import { useRouter } from 'next/navigation';
 import InviteModal from './InviteModal';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { useTranslation } from '@/context/LanguageContext';
+import { useAlertModal } from '@/context/AlertModalContext';
 
 export default function StaffPage() {
   const { user } = useAuth();
+  const { t, language } = useTranslation();
+  const { showAlert, showConfirm } = useAlertModal();
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const router = useRouter();
 
+  const hasStaffPermission = user?.role ? hasPermission(user.role as Role, 'MANAGE_STAFF') : false;
+
   useEffect(() => {
     if (!user) return;
-    if (!hasPermission(user.role as Role, 'MANAGE_STAFF')) {
+    if (!hasStaffPermission) {
       router.push('/admin/pos');
     }
-  }, [user, router]);
+  }, [user, hasStaffPermission, router]);
 
   const fetchEmployees = async () => {
-    if (!user?.currentBusinessId) return;
+    if (!user?.currentBusinessId || !hasStaffPermission) return;
     setLoading(true);
     try {
       const data = await getEmployees(user.currentBusinessId);
@@ -35,8 +41,10 @@ export default function StaffPage() {
   };
 
   useEffect(() => {
-    fetchEmployees();
-  }, [user?.currentBusinessId]);
+    if (hasStaffPermission && user?.currentBusinessId) {
+      fetchEmployees();
+    }
+  }, [user?.currentBusinessId, hasStaffPermission]);
 
   const handleRoleChange = async (uid: string, newRole: Role) => {
     if (!user?.currentBusinessId) return;
@@ -45,7 +53,10 @@ export default function StaffPage() {
       setEmployees(prev => prev.map(e => e.uid === uid ? { ...e, role: newRole } : e));
     } catch (err) {
       console.error("Error updating role", err);
-      alert("Failed to update role.");
+      await showAlert({
+        type: 'error',
+        message: t('common.error')
+      });
     }
   };
 
@@ -56,7 +67,10 @@ export default function StaffPage() {
       setEmployees(prev => prev.map(e => e.uid === uid ? { ...e, isActive: !currentStatus } : e));
     } catch (err) {
       console.error("Error toggling status", err);
-      alert("Failed to update status.");
+      await showAlert({
+        type: 'error',
+        message: t('common.error')
+      });
     }
   };
 
@@ -65,13 +79,21 @@ export default function StaffPage() {
     const newBranch = ownerBranches.find(b => b.businessId === newBusinessId);
     if (!newBranch) return;
     
-    if (confirm(`Move this employee to ${newBranch.businessName}? They will be removed from the current workspace.`)) {
+    const confirmed = await showConfirm({
+      title: t('staff.confirmBranchTransfer', { branch: newBranch.businessName }),
+      message: t('staff.confirmBranchTransfer', { branch: newBranch.businessName }),
+      confirmText: t('common.confirm'),
+    });
+    if (confirmed) {
       try {
         await transferEmployeeBranch(user.currentBusinessId, newBusinessId, newBranch.businessName, uid);
         setEmployees(prev => prev.filter(e => e.uid !== uid));
       } catch (err) {
         console.error("Error transferring branch", err);
-        alert("Failed to transfer employee.");
+        await showAlert({
+          type: 'error',
+          message: t('common.error')
+        });
       }
     }
   };
@@ -80,13 +102,18 @@ export default function StaffPage() {
   const businessName = currentMembership?.businessName || 'MAAT Business';
   const ownerBranches = user?.memberships?.filter(m => m.role === 'OWNER') || [];
   const hasMultipleBranches = ownerBranches.length > 1;
+  const dateLocale = language === 'en' ? 'en-US' : 'es-MX';
+
+  if (!user || !hasStaffPermission) {
+    return null;
+  }
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-card glass-panel border border-white/5 rounded-3xl p-6 sm:px-8">
         <div>
-          <h1 className="text-3xl font-heading font-bold text-foreground">Staff & Roles</h1>
-          <p className="text-text-secondary mt-1">Manage your team members and their access levels.</p>
+          <h1 className="text-3xl font-heading font-bold text-foreground">{t('staff.title')}</h1>
+          <p className="text-text-secondary mt-1">{t('staff.subtitle')}</p>
         </div>
         <button 
           onClick={() => setIsInviteOpen(true)}
@@ -95,7 +122,7 @@ export default function StaffPage() {
           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
           </svg>
-          Invite Staff
+          {t('staff.inviteStaff')}
         </button>
       </div>
 
@@ -104,25 +131,25 @@ export default function StaffPage() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/5 bg-white/5">
-                <th className="p-4 font-medium text-text-secondary">Member</th>
-                <th className="p-4 font-medium text-text-secondary">Role</th>
-                {hasMultipleBranches && <th className="p-4 font-medium text-text-secondary">Branch</th>}
-                <th className="p-4 font-medium text-text-secondary">Joined</th>
-                <th className="p-4 font-medium text-text-secondary">Status</th>
-                <th className="p-4 font-medium text-text-secondary text-right">Actions</th>
+                <th className="p-4 font-medium text-text-secondary">{t('staff.colMember')}</th>
+                <th className="p-4 font-medium text-text-secondary">{t('staff.colRole')}</th>
+                {hasMultipleBranches && <th className="p-4 font-medium text-text-secondary">{t('staff.colBranch')}</th>}
+                <th className="p-4 font-medium text-text-secondary">{t('staff.colJoined')}</th>
+                <th className="p-4 font-medium text-text-secondary">{t('staff.colStatus')}</th>
+                <th className="p-4 font-medium text-text-secondary text-right">{t('staff.colActions')}</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-text-secondary">
-                    Loading team members...
+                  <td colSpan={hasMultipleBranches ? 6 : 5} className="p-8 text-center text-text-secondary">
+                    {t('staff.loadingStaff')}
                   </td>
                 </tr>
               ) : employees.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-text-secondary">
-                    No team members found. Invite someone to get started!
+                  <td colSpan={hasMultipleBranches ? 6 : 5} className="p-8 text-center text-text-secondary">
+                    {t('staff.noStaff')}
                   </td>
                 </tr>
               ) : (
@@ -143,13 +170,13 @@ export default function StaffPage() {
                       <CustomSelect 
                         value={employee.role}
                         onChange={(val) => handleRoleChange(employee.uid, val as Role)}
-                        disabled={employee.uid === user?.uid || user?.role !== 'OWNER'} // Only OWNER can change roles
+                        disabled={employee.uid === user?.uid || user?.role !== 'OWNER'}
                         size="sm"
                         options={[
-                          { value: 'OWNER', label: 'Owner' },
-                          { value: 'ADMIN', label: 'Admin' },
-                          { value: 'MANAGER', label: 'Manager' },
-                          { value: 'CASHIER', label: 'Cashier' },
+                          { value: 'OWNER', label: t('staff.roleOwner') },
+                          { value: 'ADMIN', label: t('staff.roleAdmin') },
+                          { value: 'MANAGER', label: t('staff.roleManager') },
+                          { value: 'CASHIER', label: t('staff.roleCashier') },
                         ]}
                         className="w-32"
                       />
@@ -170,11 +197,11 @@ export default function StaffPage() {
                       </td>
                     )}
                     <td className="p-4 text-sm text-text-secondary">
-                      {employee.joinedAt ? new Date(employee.joinedAt).toLocaleDateString() : 'N/A'}
+                      {employee.joinedAt ? new Date(employee.joinedAt).toLocaleDateString(dateLocale) : 'N/A'}
                     </td>
                     <td className="p-4">
                       <span className={`px-2.5 py-1 text-xs rounded-full font-medium ${employee.isActive ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'}`}>
-                        {employee.isActive ? 'Active' : 'Suspended'}
+                        {employee.isActive ? t('staff.active') : t('staff.suspended')}
                       </span>
                     </td>
                     <td className="p-4 text-right">
@@ -183,7 +210,7 @@ export default function StaffPage() {
                           onClick={() => handleToggleStatus(employee.uid, employee.isActive)}
                           className="text-sm font-medium text-text-secondary hover:text-foreground transition-colors px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/5"
                         >
-                          {employee.isActive ? 'Suspend Access' : 'Restore Access'}
+                          {employee.isActive ? t('staff.suspendAccess') : t('staff.restoreAccess')}
                         </button>
                       )}
                     </td>

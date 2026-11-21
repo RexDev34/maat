@@ -6,6 +6,8 @@ import { motion } from 'framer-motion';
 import Image from 'next/image';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { acceptInviteCode } from '@/lib/staff';
+import { useTranslation } from '@/context/LanguageContext';
+import { LanguageToggle } from '@/components/layout/LanguageToggle';
 
 export default function JoinPage() {
   const [code, setCode] = useState('');
@@ -14,6 +16,7 @@ export default function JoinPage() {
   const [success, setSuccess] = useState(false);
   const router = useRouter();
   const { user } = useAuth();
+  const { t } = useTranslation();
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -25,7 +28,7 @@ export default function JoinPage() {
     }
 
     if (!code || code.length !== 7) {
-      setError("Please enter a valid 7-character invite code (e.g. ABC-123)");
+      setError(t('join.invalidCode'));
       return;
     }
 
@@ -33,7 +36,7 @@ export default function JoinPage() {
     setLoading(true);
     
     try {
-      const businessId = await acceptInviteCode(code, user);
+      await acceptInviteCode(code, user);
       setSuccess(true);
       setTimeout(() => {
         window.location.href = '/admin'; // Hard redirect to reload auth state
@@ -46,6 +49,10 @@ export default function JoinPage() {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background text-foreground font-sans p-4 relative overflow-hidden selection:bg-primary/30">
+      {/* Top right language toggle */}
+      <div className="absolute top-6 right-6 z-50">
+        <LanguageToggle variant="pill" />
+      </div>
       
       {/* Background elements */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-primary/5 via-background to-background"></div>
@@ -62,9 +69,9 @@ export default function JoinPage() {
         
         {!success ? (
           <>
-            <h2 className="text-2xl font-heading font-bold mb-2">Join a Workspace</h2>
+            <h2 className="text-2xl font-heading font-bold mb-2">{t('join.title')}</h2>
             <p className="text-text-secondary font-light text-sm mb-8">
-              {user ? 'Enter the invite code provided by your manager.' : 'Sign in to accept an invite code.'}
+              {user ? t('join.subtitleUser') : t('join.subtitleGuest')}
             </p>
 
             {error && (
@@ -83,7 +90,7 @@ export default function JoinPage() {
                     if (val.length > 3) val = val.slice(0,3) + '-' + val.slice(3,6);
                     setCode(val);
                   }} 
-                  placeholder="XXX-XXX"
+                  placeholder={t('join.placeholder')}
                   maxLength={7}
                   className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-4 text-center text-2xl font-bold tracking-[0.3em] text-foreground focus:border-primary focus:ring-1 focus:ring-primary transition-all uppercase" 
                 />
@@ -94,20 +101,22 @@ export default function JoinPage() {
                 disabled={loading || code.length !== 7}
                 className="w-full bg-primary text-background font-bold py-3 px-4 rounded-xl hover:shadow-[0_0_20px_rgba(32,201,151,0.4)] transition-all disabled:opacity-50"
               >
-                {loading ? 'Validating...' : (user ? 'Join Workspace' : 'Sign in to Join')}
+                {loading ? t('join.validating') : (user ? t('join.joinButton') : t('join.signInToJoin'))}
               </button>
             </form>
           </>
         ) : (
-          <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="py-6">
-            <div className="w-20 h-20 bg-green-500/20 rounded-full flex items-center justify-center mx-auto mb-6 text-green-400">
-              <svg className="w-10 h-10" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <div className="space-y-4">
+            <div className="w-16 h-16 bg-primary/20 text-primary rounded-full flex items-center justify-center mx-auto mb-4 border border-primary/30">
+              <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
               </svg>
             </div>
-            <h2 className="text-2xl font-heading font-bold mb-2">Success!</h2>
-            <p className="text-text-secondary text-sm">You have been added to the workspace. Redirecting...</p>
-          </motion.div>
+            <h2 className="text-2xl font-heading font-bold">{t('common.success')}</h2>
+            <p className="text-text-secondary text-sm">
+              {t('join.successRedirect')}
+            </p>
+          </div>
         )}
       </motion.div>
     </div>

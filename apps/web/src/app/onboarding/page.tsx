@@ -9,6 +9,8 @@ import { db } from '@/lib/firebase';
 import { doc, setDoc, collection, arrayUnion, updateDoc, getDoc } from 'firebase/firestore';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { PhoneInput } from '@/components/ui/PhoneInput';
+import { useTranslation } from '@/context/LanguageContext';
+import { LanguageToggle } from '@/components/layout/LanguageToggle';
 import { 
   INDUSTRY_OPTIONS, 
   COUNTRY_OPTIONS, 
@@ -22,6 +24,7 @@ export default function OnboardingPage() {
   const [error, setError] = useState('');
   const router = useRouter();
   const { user } = useAuth();
+  const { t } = useTranslation();
 
   // Step 1: Personal Info
   const [phone, setPhone] = useState('');
@@ -48,7 +51,7 @@ export default function OnboardingPage() {
 
   const handleFinishSetup = async () => {
     if (!user) {
-      setError('Debes iniciar sesión para registrar tu negocio.');
+      setError(t('onboarding.errorSession'));
       return;
     }
     setError('');
@@ -75,7 +78,7 @@ export default function OnboardingPage() {
       const employeeRef = doc(db, `businesses/${businessRef.id}/employees`, user.uid);
       await setDoc(employeeRef, {
         email: user.email || '',
-        displayName: fullName.trim() || user.displayName || 'Propietario',
+        displayName: fullName.trim() || user.displayName || 'Owner',
         phone: phone.trim(),
         role: 'OWNER',
         joinedAt: new Date(),
@@ -86,7 +89,7 @@ export default function OnboardingPage() {
       const memberRef = doc(db, `businesses/${businessRef.id}/members`, user.uid);
       await setDoc(memberRef, {
         email: user.email || '',
-        displayName: fullName.trim() || user.displayName || 'Propietario',
+        displayName: fullName.trim() || user.displayName || 'Owner',
         role: 'OWNER',
         joinedAt: new Date(),
       });
@@ -123,9 +126,9 @@ export default function OnboardingPage() {
       window.location.href = '/admin';
     } catch (err: any) {
       console.error('Error in handleFinishSetup:', err);
-      let errorMsg = err.message || 'Error al configurar tu negocio.';
+      let errorMsg = err.message || 'Error configuring your business.';
       if (errorMsg.includes('permission') || errorMsg.includes('insufficient')) {
-        errorMsg = 'Error de permisos al guardar la información. Por favor, reintenta.';
+        errorMsg = 'Permission error saving business info. Please retry.';
       }
       setError(errorMsg);
       setLoading(false);
@@ -134,7 +137,11 @@ export default function OnboardingPage() {
 
   return (
     <div className="min-h-screen w-full flex items-center justify-center bg-background text-foreground font-sans p-4 sm:p-6 md:p-8 relative overflow-y-auto selection:bg-primary/30 py-8 sm:py-12">
-      
+      {/* Top right language toggle */}
+      <div className="absolute top-6 right-6 z-50">
+        <LanguageToggle variant="pill" />
+      </div>
+
       {/* Background ambient glow */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-secondary/5 via-background to-background pointer-events-none"></div>
       
@@ -148,8 +155,8 @@ export default function OnboardingPage() {
           <div className="w-14 h-14 sm:w-16 sm:h-16 bg-card rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 shadow-lg border border-white/10">
              <Image src="/logo-icon.png" alt="MAAT Icon" width={38} height={38} className="object-contain" priority />
           </div>
-          <h2 className="text-2xl sm:text-3xl font-heading font-semibold mb-2">Bienvenido a MAAT</h2>
-          <p className="text-text-secondary font-light text-xs sm:text-sm">Configura el perfil de tu negocio para comenzar.</p>
+          <h2 className="text-2xl sm:text-3xl font-heading font-semibold mb-2">{t('onboarding.welcomeTitle')}</h2>
+          <p className="text-text-secondary font-light text-xs sm:text-sm">{t('onboarding.welcomeSubtitle')}</p>
         </div>
 
         {/* Progress Bar */}
@@ -182,26 +189,26 @@ export default function OnboardingPage() {
                 className="space-y-4 sm:space-y-5"
               >
                 <div className="border-b border-white/5 pb-2">
-                  <h3 className="text-base sm:text-lg font-medium text-primary">1. Información Personal</h3>
-                  <p className="text-xs text-text-secondary">Tus datos como administrador principal del negocio.</p>
+                  <h3 className="text-base sm:text-lg font-medium text-primary">{t('onboarding.step1Title')}</h3>
+                  <p className="text-xs text-text-secondary">{t('onboarding.step1Desc')}</p>
                 </div>
 
                 <div>
                   <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                    Nombre Completo *
+                    {t('onboarding.fullNameLabel')}
                   </label>
                   <input 
                     type="text" 
                     value={fullName} 
                     onChange={(e) => setFullName(e.target.value)} 
-                    placeholder="Ej. Juan Pérez" 
+                    placeholder={t('onboarding.fullNamePlaceholder')} 
                     className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-text-secondary/50 focus:border-secondary focus:ring-1 focus:ring-secondary transition-all outline-none" 
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                    Número de Teléfono (Lada y Teléfono)
+                    {t('onboarding.phoneLabel')}
                   </label>
                   <PhoneInput
                     value={phone}
@@ -209,7 +216,7 @@ export default function OnboardingPage() {
                     placeholder="55 1234 5678"
                   />
                   <p className="text-[11px] sm:text-xs text-text-secondary/70 mt-1.5">
-                    Haz clic en la bandera para seleccionar tu país y código internacional.
+                    {t('onboarding.phoneHint')}
                   </p>
                 </div>
 
@@ -219,7 +226,7 @@ export default function OnboardingPage() {
                     disabled={!fullName.trim()} 
                     className="w-full bg-primary text-background font-semibold py-3 px-4 rounded-xl hover:opacity-90 transition-all disabled:opacity-40 text-sm sm:text-base shadow-lg shadow-primary/20"
                   >
-                    Continuar
+                    {t('common.continue')}
                   </button>
                 </div>
               </motion.div>
@@ -234,19 +241,19 @@ export default function OnboardingPage() {
                 className="space-y-4 sm:space-y-5"
               >
                 <div className="border-b border-white/5 pb-2">
-                  <h3 className="text-base sm:text-lg font-medium text-primary">2. Detalles del Negocio</h3>
-                  <p className="text-xs text-text-secondary">Información básica sobre tu empresa o establecimiento.</p>
+                  <h3 className="text-base sm:text-lg font-medium text-primary">{t('onboarding.step2Title')}</h3>
+                  <p className="text-xs text-text-secondary">{t('onboarding.step2Desc')}</p>
                 </div>
 
                 <div>
                   <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                    Nombre del Negocio *
+                    {t('onboarding.businessNameLabel')}
                   </label>
                   <input 
                     type="text" 
                     value={businessName} 
                     onChange={(e) => setBusinessName(e.target.value)} 
-                    placeholder="Ej. Cafetería La Aurora / Barber Shop Studio" 
+                    placeholder={t('onboarding.businessNamePlaceholder')} 
                     className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-text-secondary/50 focus:border-secondary focus:ring-1 focus:ring-secondary transition-all outline-none" 
                   />
                 </div>
@@ -254,26 +261,26 @@ export default function OnboardingPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                      Giro o Nicho de Mercado
+                      {t('onboarding.industryLabel')}
                     </label>
                     <CustomSelect 
                       value={industry} 
                       onChange={setIndustry} 
                       options={INDUSTRY_OPTIONS}
                       searchable
-                      searchPlaceholder="Buscar giro o nicho..."
+                      searchPlaceholder={t('onboarding.industrySearch')}
                     />
                   </div>
                   <div>
                     <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                      País de Operación
+                      {t('onboarding.countryLabel')}
                     </label>
                     <CustomSelect 
                       value={country} 
                       onChange={setCountry} 
                       options={COUNTRY_OPTIONS}
                       searchable
-                      searchPlaceholder="Buscar país..."
+                      searchPlaceholder={t('onboarding.countrySearch')}
                     />
                   </div>
                 </div>
@@ -283,14 +290,14 @@ export default function OnboardingPage() {
                     onClick={handleBack} 
                     className="w-full sm:w-1/3 glass-panel text-foreground font-semibold py-3 px-4 rounded-xl hover:bg-white/5 transition-all text-sm sm:text-base"
                   >
-                    Atrás
+                    {t('common.back')}
                   </button>
                   <button 
                     onClick={handleNext} 
                     disabled={!businessName.trim()} 
                     className="w-full sm:w-2/3 bg-primary text-background font-semibold py-3 px-4 rounded-xl hover:opacity-90 transition-all disabled:opacity-40 text-sm sm:text-base shadow-lg shadow-primary/20"
                   >
-                    Continuar
+                    {t('common.continue')}
                   </button>
                 </div>
               </motion.div>
@@ -305,40 +312,40 @@ export default function OnboardingPage() {
                 className="space-y-4 sm:space-y-5"
               >
                 <div className="border-b border-white/5 pb-2">
-                  <h3 className="text-base sm:text-lg font-medium text-primary">3. Configuración Operativa</h3>
-                  <p className="text-xs text-text-secondary">Moneda, impuestos y zona horaria para tus transacciones.</p>
+                  <h3 className="text-base sm:text-lg font-medium text-primary">{t('onboarding.step3Title')}</h3>
+                  <p className="text-xs text-text-secondary">{t('onboarding.step3Desc')}</p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                      Moneda Principal
+                      {t('onboarding.currencyLabel')}
                     </label>
                     <CustomSelect 
                       value={currency} 
                       onChange={setCurrency} 
                       options={CURRENCY_OPTIONS}
                       searchable
-                      searchPlaceholder="Buscar moneda..."
+                      searchPlaceholder={t('onboarding.currencySearch')}
                     />
                   </div>
                   <div>
                     <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                      Zona Horaria
+                      {t('onboarding.timeZoneLabel')}
                     </label>
                     <CustomSelect 
                       value={timeZone} 
                       onChange={setTimeZone} 
                       options={TIMEZONE_OPTIONS}
                       searchable
-                      searchPlaceholder="Buscar zona horaria..."
+                      searchPlaceholder={t('onboarding.timeZoneSearch')}
                     />
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                    Tasa de Impuesto por Defecto (%)
+                    {t('onboarding.taxRateLabel')}
                   </label>
                   <input 
                     type="number" 
@@ -348,7 +355,7 @@ export default function OnboardingPage() {
                     className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all outline-none" 
                   />
                   <p className="text-[11px] text-text-secondary/70 mt-1">
-                    Porcentaje de impuesto aplicable (ej. 16% en México, 19% en Colombia, 21% en España/Argentina).
+                    {t('onboarding.taxRateHint')}
                   </p>
                 </div>
 
@@ -358,7 +365,7 @@ export default function OnboardingPage() {
                     disabled={loading} 
                     className="w-full sm:w-1/3 glass-panel text-foreground font-semibold py-3 px-4 rounded-xl hover:bg-white/5 transition-all disabled:opacity-50 text-sm sm:text-base"
                   >
-                    Atrás
+                    {t('common.back')}
                   </button>
                   <button 
                     onClick={handleFinishSetup} 
@@ -371,10 +378,10 @@ export default function OnboardingPage() {
                           <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                           <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                         </svg>
-                        <span>Creando espacio de trabajo...</span>
+                        <span>{t('onboarding.creatingWorkspace')}</span>
                       </>
                     ) : (
-                      'Finalizar y Crear Negocio'
+                      t('onboarding.finishButton')
                     )}
                   </button>
                 </div>

@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import { motion } from 'framer-motion';
+import { useTranslation } from '@/context/LanguageContext';
+import { LanguageToggle } from '@/components/layout/LanguageToggle';
 
 const fadeInUp = {
   hidden: { opacity: 0, y: 30 },
@@ -19,6 +21,8 @@ const staggerContainer = {
 };
 
 export default function LandingPage() {
+  const { t } = useTranslation();
+
   return (
     <div className="h-screen w-full bg-background text-foreground font-sans selection:bg-primary/30 flex flex-col overflow-hidden">
       
@@ -31,7 +35,6 @@ export default function LandingPage() {
             transition={{ duration: 0.5 }}
             className="flex items-center gap-2"
           >
-            {/* Using standard img for auto-width aspect ratio based on height */}
             <img src="/logo-full.png" alt="MAAT Logo" className="h-[36px] w-auto object-contain" />
           </motion.div>
           
@@ -41,23 +44,25 @@ export default function LandingPage() {
             transition={{ duration: 0.5, delay: 0.1 }}
             className="hidden md:flex items-center gap-8 text-sm font-medium text-text-secondary"
           >
-            <Link href="#home" className="hover:text-primary transition-colors">Home</Link>
-            <Link href="#features" className="hover:text-primary transition-colors">Features</Link>
-            <Link href="#pricing" className="hover:text-primary transition-colors">Pricing</Link>
-            <Link href="#about" className="hover:text-primary transition-colors">About</Link>
+            <Link href="#home" className="hover:text-primary transition-colors">{t('landing.home')}</Link>
+            <Link href="#features" className="hover:text-primary transition-colors">{t('landing.features')}</Link>
+            <Link href="#pricing" className="hover:text-primary transition-colors">{t('landing.pricing')}</Link>
+            <Link href="#about" className="hover:text-primary transition-colors">{t('landing.about')}</Link>
           </motion.div>
 
           <motion.div 
             initial={{ opacity: 0, x: 20 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.5 }}
-            className="flex items-center gap-4"
+            className="flex items-center gap-3 sm:gap-4"
           >
+            <LanguageToggle variant="pill" />
+
             <Link href="/login" className="text-sm font-medium text-text-secondary hover:text-primary transition-colors">
-              Log in
+              {t('landing.login')}
             </Link>
             <Link href="/register" className="neon-border bg-card/50 text-primary px-4 py-1.5 rounded-full text-sm font-medium hover:scale-105 active:scale-95 transition-all">
-              Start Free
+              {t('landing.startFree')}
             </Link>
           </motion.div>
         </div>
@@ -81,30 +86,30 @@ export default function LandingPage() {
             >
               <motion.div variants={fadeInUp} className="inline-flex items-center gap-2 px-3 py-1.5 mb-4 lg:mb-6 neon-border rounded-full bg-background/50 backdrop-blur-md">
                 <span className="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
-                <span className="text-primary text-xs font-semibold tracking-widest uppercase">The Future of Trading POS</span>
+                <span className="text-primary text-xs font-semibold tracking-widest uppercase">{t('landing.badge')}</span>
               </motion.div>
               
               <motion.h1 variants={fadeInUp} className="text-4xl lg:text-6xl font-heading font-semibold leading-[1.1] mb-4 lg:mb-6 tracking-tight">
-                The adaptative <br/>
-                core for your <span className="neon-text text-primary italic">store.</span>
+                {t('landing.heroTitle1')} <br/>
+                {t('landing.heroTitle2')} <span className="neon-text text-primary italic">{t('landing.heroTitleSpan')}</span>
               </motion.h1>
               
               <motion.p variants={fadeInUp} className="text-text-secondary text-base lg:text-lg mb-6 lg:mb-10 max-w-lg leading-relaxed font-light">
-                Manage inventory, process sales, and leverage AI insights from one elegant, minimalist platform. Built to scale with you.
+                {t('landing.heroSubtitle')}
               </motion.p>
               
               <motion.div variants={fadeInUp} className="flex flex-col sm:flex-row gap-4 w-full sm:w-auto">
                 <Link href="/register" className="neon-border bg-card text-foreground px-6 py-3 rounded-full text-sm lg:text-base font-medium text-center hover:bg-primary/10 hover:-translate-y-0.5 transition-all duration-300">
-                  Get Started Now
+                  {t('landing.getStarted')}
                 </Link>
                 <button className="group flex items-center justify-center gap-2 border border-white/10 text-foreground px-6 py-3 rounded-full text-sm lg:text-base font-medium hover:bg-white/5 transition-all duration-300">
-                  View Demo
+                  {t('landing.viewDemo')}
                   <svg className="w-4 h-4 group-hover:translate-x-1 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
                 </button>
               </motion.div>
             </motion.div>
             
-            {/* Abstract Graphic Element - Adjusted Height */}
+            {/* Abstract Graphic Element */}
             <motion.div 
               initial={{ opacity: 0, scale: 0.95, filter: "blur(10px)" }}
               animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
@@ -116,7 +121,6 @@ export default function LandingPage() {
                 <svg className="w-6 h-6 lg:w-8 lg:h-8 text-primary ml-1" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clipRule="evenodd" /></svg>
               </div>
               
-              {/* Abstract charts styling */}
               <div className="absolute bottom-0 left-0 w-full h-1/2 flex items-end justify-between px-6 pb-6 gap-3 opacity-50">
                  {[40, 70, 45, 90, 60, 100, 80].map((h, i) => (
                    <motion.div 
@@ -144,26 +148,26 @@ export default function LandingPage() {
               variants={staggerContainer}
               className="text-center mb-10 lg:mb-16"
             >
-              <motion.h2 variants={fadeInUp} className="text-3xl lg:text-4xl font-heading font-semibold tracking-tight mb-3 lg:mb-4">One intelligent platform</motion.h2>
+              <motion.h2 variants={fadeInUp} className="text-3xl lg:text-4xl font-heading font-semibold tracking-tight mb-3 lg:mb-4">{t('landing.featuresTitle')}</motion.h2>
               <motion.p variants={fadeInUp} className="text-text-secondary text-base lg:text-lg max-w-2xl mx-auto font-light">
-                Everything you need to run your business with precision, wrapped in an interface you'll love using every day.
+                {t('landing.featuresSubtitle')}
               </motion.p>
             </motion.div>
             
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               <FeatureCard 
-                title="Precision Inventory"
-                desc="Track stock levels in real-time. Generate QR codes, get low stock alerts, and manage variants with zero friction."
+                title={t('landing.feature1Title')}
+                desc={t('landing.feature1Desc')}
                 delay={0.1}
               />
               <FeatureCard 
-                title="Fluid POS"
-                desc="Process sales quickly and securely. Works offline and syncs automatically when connection is restored."
+                title={t('landing.feature2Title')}
+                desc={t('landing.feature2Desc')}
                 delay={0.2}
               />
               <FeatureCard 
-                title="AI Insights"
-                desc="Let our AI analyze your sales trends, suggest restocking quantities, and even help with customer inquiries."
+                title={t('landing.feature3Title')}
+                desc={t('landing.feature3Desc')}
                 delay={0.3}
               />
             </div>
@@ -182,9 +186,9 @@ export default function LandingPage() {
               variants={staggerContainer}
               className="text-center mb-10 lg:mb-16"
             >
-              <motion.h2 variants={fadeInUp} className="text-3xl lg:text-4xl font-heading font-semibold tracking-tight mb-3 lg:mb-4">Plans that scale with you</motion.h2>
+              <motion.h2 variants={fadeInUp} className="text-3xl lg:text-4xl font-heading font-semibold tracking-tight mb-3 lg:mb-4">{t('landing.pricingTitle')}</motion.h2>
               <motion.p variants={fadeInUp} className="text-text-secondary text-base lg:text-lg max-w-xl mx-auto font-light">
-                Start for free, upgrade when you need more power. Transparent pricing for modern businesses.
+                {t('landing.pricingSubtitle')}
               </motion.p>
             </motion.div>
             
@@ -196,17 +200,17 @@ export default function LandingPage() {
                 transition={{ delay: 0.1, duration: 0.6 }}
                 className="glass-panel neon-border rounded-2xl lg:rounded-3xl p-6 lg:p-8 flex flex-col transition-all duration-300 group hover:-translate-y-1 hover:shadow-[0_10px_40px_-10px_rgba(0,255,194,0.15)]"
               >
-                <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 text-text-secondary group-hover:text-primary transition-colors">Starter</h3>
-                <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6">For new businesses.</p>
-                <div className="mb-6 lg:mb-8"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">$199</span><span className="text-text-secondary">/mo</span></div>
+                <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 text-text-secondary group-hover:text-primary transition-colors">{t('landing.starterTitle')}</h3>
+                <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6">{t('landing.starterDesc')}</p>
+                <div className="mb-6 lg:mb-8"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{t('landing.starterPrice')}</span><span className="text-text-secondary">{t('landing.mo')}</span></div>
                 
                 <ul className="space-y-3 lg:space-y-4 mb-8 flex-1">
-                  <PricingFeature text="Basic Inventory" />
-                  <PricingFeature text="Point of Sale (POS)" />
-                  <PricingFeature text="Basic Analytics" />
-                  <PricingFeature text="Up to 2 Staff Members" />
+                  <PricingFeature text={t('landing.starterF1')} />
+                  <PricingFeature text={t('landing.starterF2')} />
+                  <PricingFeature text={t('landing.starterF3')} />
+                  <PricingFeature text={t('landing.starterF4')} />
                 </ul>
-                <Link href="/register?plan=starter" className="w-full py-3 lg:py-4 rounded-full neon-border bg-background/50 text-center text-sm lg:text-base font-medium hover:bg-primary/10 hover:text-primary transition-all">Start Free Trial</Link>
+                <Link href="/register?plan=starter" className="w-full py-3 lg:py-4 rounded-full neon-border bg-background/50 text-center text-sm lg:text-base font-medium hover:bg-primary/10 hover:text-primary transition-all">{t('landing.startTrial')}</Link>
               </motion.div>
 
               <motion.div 
@@ -216,18 +220,18 @@ export default function LandingPage() {
                 transition={{ delay: 0.2, duration: 0.6 }}
                 className="glass-panel neon-border rounded-2xl lg:rounded-3xl p-6 lg:p-8 relative flex flex-col md:-translate-y-4 transition-all duration-300 group hover:-translate-y-5 hover:shadow-[0_10px_40px_-10px_rgba(0,255,194,0.15)]"
               >
-                <div className="absolute -top-3 lg:-top-4 left-1/2 -translate-x-1/2 neon-border bg-background text-primary px-3 py-1 rounded-full text-[10px] lg:text-xs font-bold uppercase tracking-widest z-10">Recommended</div>
-                <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 text-primary neon-text">Pro</h3>
-                <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6">For growing operations.</p>
-                <div className="mb-6 lg:mb-8"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">$549</span><span className="text-text-secondary">/mo</span></div>
+                <div className="absolute -top-3 lg:-top-4 left-1/2 -translate-x-1/2 neon-border bg-background text-primary px-3 py-1 rounded-full text-[10px] lg:text-xs font-bold uppercase tracking-widest z-10">{t('landing.recommended')}</div>
+                <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 text-primary neon-text">{t('landing.proTitle')}</h3>
+                <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6">{t('landing.proDesc')}</p>
+                <div className="mb-6 lg:mb-8"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{t('landing.proPrice')}</span><span className="text-text-secondary">{t('landing.mo')}</span></div>
                 
                 <ul className="space-y-3 lg:space-y-4 mb-8 flex-1">
-                  <PricingFeature text="Everything in Starter" active />
-                  <PricingFeature text="Advanced Analytics" active />
-                  <PricingFeature text="AI Assistant Features" active />
-                  <PricingFeature text="Up to 10 Staff Members" active />
+                  <PricingFeature text={t('landing.proF1')} active />
+                  <PricingFeature text={t('landing.proF2')} active />
+                  <PricingFeature text={t('landing.proF3')} active />
+                  <PricingFeature text={t('landing.proF4')} active />
                 </ul>
-                <Link href="/register?plan=pro" className="w-full py-3 lg:py-4 rounded-full neon-border bg-primary/10 text-primary text-center text-sm lg:text-base font-medium hover:bg-primary/20 transition-all">Go Pro</Link>
+                <Link href="/register?plan=pro" className="w-full py-3 lg:py-4 rounded-full neon-border bg-primary/10 text-primary text-center text-sm lg:text-base font-medium hover:bg-primary/20 transition-all">{t('landing.goPro')}</Link>
               </motion.div>
 
               <motion.div 
@@ -237,17 +241,17 @@ export default function LandingPage() {
                 transition={{ delay: 0.3, duration: 0.6 }}
                 className="glass-panel neon-border rounded-2xl lg:rounded-3xl p-6 lg:p-8 flex flex-col transition-all duration-300 group hover:-translate-y-1 hover:shadow-[0_10px_40px_-10px_rgba(0,255,194,0.15)]"
               >
-                <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 text-text-secondary group-hover:text-primary transition-colors">Enterprise</h3>
-                <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6">For large scale.</p>
-                <div className="mb-6 lg:mb-8"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">$1199</span><span className="text-text-secondary">/mo</span></div>
+                <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 text-text-secondary group-hover:text-primary transition-colors">{t('landing.enterpriseTitle')}</h3>
+                <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6">{t('landing.enterpriseDesc')}</p>
+                <div className="mb-6 lg:mb-8"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{t('landing.enterprisePrice')}</span><span className="text-text-secondary">{t('landing.mo')}</span></div>
                 
                 <ul className="space-y-3 lg:space-y-4 mb-8 flex-1">
-                  <PricingFeature text="Everything in Pro" />
-                  <PricingFeature text="Unlimited Locations" />
-                  <PricingFeature text="Unlimited Staff" />
-                  <PricingFeature text="Dedicated Support" />
+                  <PricingFeature text={t('landing.entF1')} />
+                  <PricingFeature text={t('landing.entF2')} />
+                  <PricingFeature text={t('landing.entF3')} />
+                  <PricingFeature text={t('landing.entF4')} />
                 </ul>
-                <button className="w-full py-3 lg:py-4 rounded-full neon-border bg-background/50 text-center text-sm lg:text-base font-medium hover:bg-primary/10 hover:text-primary transition-all">Contact Sales</button>
+                <button className="w-full py-3 lg:py-4 rounded-full neon-border bg-background/50 text-center text-sm lg:text-base font-medium hover:bg-primary/10 hover:text-primary transition-all">{t('landing.contactSales')}</button>
               </motion.div>
             </div>
           </div>
@@ -263,11 +267,11 @@ export default function LandingPage() {
               variants={staggerContainer}
               className="max-w-2xl mx-auto px-6 text-center"
             >
-              <motion.h2 variants={fadeInUp} className="text-3xl lg:text-5xl font-heading font-semibold tracking-tight mb-6 lg:mb-8">Ready for absolute control?</motion.h2>
-              <motion.p variants={fadeInUp} className="text-text-secondary text-base lg:text-lg mb-8 lg:mb-10 font-light">Join the modern businesses using MAAT to streamline operations and accelerate growth.</motion.p>
+              <motion.h2 variants={fadeInUp} className="text-3xl lg:text-5xl font-heading font-semibold tracking-tight mb-6 lg:mb-8">{t('landing.ctaTitle')}</motion.h2>
+              <motion.p variants={fadeInUp} className="text-text-secondary text-base lg:text-lg mb-8 lg:mb-10 font-light">{t('landing.ctaSubtitle')}</motion.p>
               <motion.div variants={fadeInUp}>
                 <Link href="/register" className="inline-block neon-border bg-primary/10 text-primary px-8 lg:px-10 py-3 lg:py-4 rounded-full text-sm lg:text-base font-medium hover:scale-105 active:scale-95 hover:bg-primary/20 transition-all">
-                  Start your free trial
+                  {t('landing.ctaButton')}
                 </Link>
               </motion.div>
             </motion.div>
@@ -278,33 +282,31 @@ export default function LandingPage() {
               <div className="flex flex-col max-w-sm">
                 <img src="/logo-full.png" alt="MAAT Logo" className="h-[30px] lg:h-[40px] w-auto object-contain mb-4 lg:mb-6 self-start" />
                 <p className="text-text-secondary/80 font-light leading-relaxed text-xs lg:text-sm">
-                  The intelligence layer for modern businesses.<br/>
-                  Designed for those who demand precision<br/>
-                  and digitalized automation.
+                  {t('landing.footerDesc')}
                 </p>
               </div>
               
               <div className="grid grid-cols-2 md:grid-cols-3 gap-8 lg:gap-16 w-full md:w-auto">
                 <div className="flex flex-col gap-4">
-                  <h4 className="text-primary font-medium mb-1">Platform</h4>
+                  <h4 className="text-primary font-medium mb-1">{t('landing.platform')}</h4>
                   <ul className="flex flex-col gap-3 text-text-secondary/80 font-light text-xs lg:text-sm">
-                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>Inventory System</li>
-                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>POS Terminal</li>
-                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>IA Forecasting</li>
+                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>{t('landing.fInventory')}</li>
+                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>{t('landing.fPos')}</li>
+                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>{t('landing.fAi')}</li>
                   </ul>
                 </div>
                 
                 <div className="flex flex-col gap-4">
-                  <h4 className="text-primary font-medium mb-1">Company</h4>
+                  <h4 className="text-primary font-medium mb-1">{t('landing.company')}</h4>
                   <ul className="flex flex-col gap-3 text-text-secondary/80 font-light text-xs lg:text-sm">
-                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>About Us</li>
-                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>Privacy Policy</li>
-                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>Terms of Service</li>
+                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>{t('landing.fAbout')}</li>
+                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>{t('landing.fPrivacy')}</li>
+                    <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>{t('landing.fTerms')}</li>
                   </ul>
                 </div>
                 
                 <div className="flex flex-col gap-4 col-span-2 md:col-span-1">
-                  <h4 className="text-primary font-medium mb-1">Contact</h4>
+                  <h4 className="text-primary font-medium mb-1">{t('landing.contact')}</h4>
                   <ul className="flex flex-col gap-3 text-text-secondary/80 font-light text-xs lg:text-sm">
                     <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>support@maat.com</li>
                     <li className="flex items-center gap-2"><span className="w-1 h-1 rounded-full bg-text-secondary/40"></span>Tijuana, Baja California, Mx</li>

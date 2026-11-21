@@ -1,6 +1,7 @@
 import { db } from './firebase';
 import { collection, doc, getDocs, updateDoc, deleteDoc, setDoc, getDoc, query, where, serverTimestamp } from 'firebase/firestore';
 import { Role } from './rbac';
+import { getCachedData, invalidateCache } from './cache';
 
 export interface Employee {
   uid: string;
@@ -29,14 +30,16 @@ export interface InviteCode {
  */
 export const getEmployees = async (businessId: string): Promise<Employee[]> => {
   if (!businessId) return [];
-  const employeesRef = collection(db, `businesses/${businessId}/employees`);
-  const snapshot = await getDocs(employeesRef);
-  
-  return snapshot.docs.map(doc => ({
-    uid: doc.id,
-    ...doc.data(),
-    joinedAt: doc.data().joinedAt?.toDate()
-  })) as Employee[];
+  return getCachedData(`employees_${businessId}`, async () => {
+    const employeesRef = collection(db, `businesses/${businessId}/employees`);
+    const snapshot = await getDocs(employeesRef);
+    
+    return snapshot.docs.map(doc => ({
+      uid: doc.id,
+      ...doc.data(),
+      joinedAt: doc.data().joinedAt?.toDate()
+    })) as Employee[];
+  }, 5 * 60 * 1000);
 };
 
 /**
@@ -50,6 +53,7 @@ export const updateEmployeeRole = async (businessId: string, employeeUid: string
   await updateDoc(employeeRef, {
     role: newRole,
   });
+  invalidateCache(`employees_${businessId}`);
 };
 
 /**
@@ -60,6 +64,7 @@ export const toggleEmployeeStatus = async (businessId: string, employeeUid: stri
   await updateDoc(employeeRef, {
     isActive,
   });
+  invalidateCache(`employees_${businessId}`);
 };
 
 /**
@@ -68,6 +73,7 @@ export const toggleEmployeeStatus = async (businessId: string, employeeUid: stri
 export const removeEmployee = async (businessId: string, employeeUid: string) => {
   const employeeRef = doc(db, `businesses/${businessId}/employees`, employeeUid);
   await deleteDoc(employeeRef);
+  invalidateCache(`employees_${businessId}`);
 };
 
 /**
@@ -105,6 +111,9 @@ export const transferEmployeeBranch = async (oldBusinessId: string, newBusinessI
       currentBusinessId: newBusinessId // Automatically switch them to the new branch
     });
   }
+
+  invalidateCache(`employees_${oldBusinessId}`);
+  invalidateCache(`employees_${newBusinessId}`);
 };
 
 /**
@@ -210,6 +219,8 @@ export const acceptInviteCode = async (code: string, user: any) => {
   await updateDoc(inviteDoc.ref, {
     status: 'used'
   });
+
+  invalidateCache(`employees_${inviteData.businessId}`);
 
   return inviteData.businessId;
 };

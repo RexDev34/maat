@@ -9,11 +9,13 @@ import { processSale, CartItem, PaymentMethod, uploadReceiptImage, Sale } from '
 import CheckoutModal from '@/components/pos/CheckoutModal';
 import TransactionReceiptModal from '@/components/pos/TransactionReceiptModal';
 import { motion, AnimatePresence } from 'framer-motion';
-import html2canvas from 'html2canvas';
-import { jsPDF } from 'jspdf';
+import { useTranslation } from '@/context/LanguageContext';
+import { useAlertModal } from '@/context/AlertModalContext';
 
 export default function POSPage() {
   const { user } = useAuth();
+  const { t } = useTranslation();
+  const { showAlert } = useAlertModal();
   const [items, setItems] = useState<any[]>([]);
   const [settings, setSettings] = useState<BusinessSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -27,7 +29,6 @@ export default function POSPage() {
   // Checkout State
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [isSharing, setIsSharing] = useState(false);
   const [lastSaleId, setLastSaleId] = useState<string | null>(null);
   const [lastSaleData, setLastSaleData] = useState<Sale | null>(null);
 
@@ -70,7 +71,6 @@ export default function POSPage() {
     setCart(prev => {
       const existing = prev.find(item => item.product.id === product.id);
       if (existing) {
-        // Enforce stock limit (services have Infinity stock)
         if (!product.isService && existing.quantity >= product.stock) return prev;
         return prev.map(item => 
           item.product.id === product.id ? { ...item, quantity: item.quantity + 1 } : item
@@ -84,7 +84,7 @@ export default function POSPage() {
     setCart(prev => prev.map(item => {
       if (item.product.id === productId) {
         const newQ = item.quantity + delta;
-        if (!item.product.isService && newQ > item.product.stock) return item; // Can't exceed stock
+        if (!item.product.isService && newQ > item.product.stock) return item;
         return { ...item, quantity: newQ };
       }
       return item;
@@ -130,9 +130,8 @@ export default function POSPage() {
         receiptUrl
       );
       
-      // Save data for the receipt view
       setLastSaleData({
-        folio: 0, // Will be queried in a real app or just use ID for now in UI if folio is not returned. Wait, we can fetch it, but let's just pass what we have.
+        folio: 0,
         items: cart.map(item => ({
           productId: item.product.id!,
           name: item.product.name,
@@ -149,11 +148,13 @@ export default function POSPage() {
       setLastSaleId(saleId);
       clearCart();
       setIsCheckoutOpen(false);
-      // Re-fetch items to get updated stock
       fetchItems();
     } catch (err) {
       console.error("Failed to process sale:", err);
-      alert("Failed to process sale. Please try again.");
+      await showAlert({
+        type: 'error',
+        message: t('pos.saleFailed')
+      });
     }
     setIsProcessing(false);
   };
@@ -197,7 +198,7 @@ export default function POSPage() {
             </svg>
             <input 
               type="text" 
-              placeholder="Search by name or barcode (SKU)..."
+              placeholder={t('pos.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full bg-input/80 border border-white/5 rounded-2xl pl-12 pr-4 py-4 text-lg text-foreground focus:border-primary focus:ring-1 focus:ring-primary transition-all shadow-inner"
@@ -205,14 +206,13 @@ export default function POSPage() {
             />
           </div>
           
-          
           <div className="flex items-center justify-between gap-4">
             <div className="flex gap-2 overflow-x-auto pb-2 custom-scrollbar flex-1">
               <button 
                 onClick={() => setCategoryFilter('')}
                 className={`px-5 py-2 rounded-full whitespace-nowrap font-medium transition-all ${categoryFilter === '' ? 'bg-primary text-background shadow-md' : 'bg-white/5 text-text-secondary hover:bg-white/10'}`}
               >
-                All Products
+                {t('pos.allProducts')}
               </button>
               {categories.map(cat => (
                 <button 
@@ -251,11 +251,11 @@ export default function POSPage() {
           {loading ? (
             <div className="h-full flex items-center justify-center text-text-secondary">
               <div className="animate-spin w-8 h-8 border-2 border-primary border-t-transparent rounded-full mr-3"></div>
-              Loading catalog...
+              {t('pos.loadingCatalog')}
             </div>
           ) : filteredItems.length === 0 ? (
             <div className="h-full flex items-center justify-center text-text-secondary text-lg">
-              No items found.
+              {t('pos.noItems')}
             </div>
           ) : (
             <div className={viewMode === 'grid' ? "grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-4 gap-5" : "flex flex-col gap-3"}>
@@ -268,7 +268,7 @@ export default function POSPage() {
                   {product.isPromo && (
                     <div className="absolute top-0 right-0 overflow-hidden w-[80px] h-[80px] pointer-events-none z-10">
                       <div className="absolute transform rotate-45 bg-gradient-to-r from-pink-500 to-red-500 text-white text-[10px] font-bold py-0.5 right-[-25px] top-[12px] w-[100px] text-center shadow-md uppercase tracking-wider">
-                        Promo
+                        {t('pos.promoBadge')}
                       </div>
                     </div>
                   )}
@@ -285,12 +285,12 @@ export default function POSPage() {
                   <div className={`flex flex-col ${viewMode === 'grid' ? 'flex-1' : 'flex-1 justify-center'}`}>
                     <h3 className="font-medium text-foreground line-clamp-2 mb-1">{product.name}</h3>
                     <p className={`text-xs font-mono truncate w-full mb-3 ${product.isService ? 'text-secondary font-semibold' : 'text-text-secondary'}`}>
-                      {product.isService ? '★ SERVICE' : product.sku}
+                      {product.isService ? t('pos.serviceBadge') : product.sku}
                     </p>
                     <div className="mt-auto flex flex-wrap items-center justify-between w-full gap-2">
                       <span className="text-lg font-bold text-primary truncate max-w-[70%]">${product.price.toFixed(2)}</span>
                       <span className={`text-xs font-medium px-2 py-1 rounded-md whitespace-nowrap ${product.isService ? 'bg-secondary/10 text-secondary' : 'bg-white/5 text-text-secondary'}`}>
-                        {product.isService ? (product.duration || 'Service') : `${product.stock} left`}
+                        {product.isService ? (product.duration || t('nav.services')) : t('pos.leftInStock', { count: product.stock })}
                       </span>
                     </div>
                   </div>
@@ -305,12 +305,12 @@ export default function POSPage() {
       <div className="w-full lg:w-[400px] h-full flex flex-col bg-card/30 backdrop-blur-xl relative shadow-2xl">
         <div className="p-6 border-b border-white/5 flex justify-between items-center bg-card/50">
           <h2 className="text-xl font-heading font-semibold text-foreground flex items-center gap-2">
-            Current Order
+            {t('pos.currentOrder')}
             <span className="bg-primary/20 text-primary text-xs px-2.5 py-1 rounded-full">{cart.reduce((s, i) => s + i.quantity, 0)}</span>
           </h2>
           {cart.length > 0 && (
             <button onClick={clearCart} className="text-sm text-red-400 hover:text-red-300 hover:underline">
-              Clear All
+              {t('pos.clearAll')}
             </button>
           )}
         </div>
@@ -323,8 +323,8 @@ export default function POSPage() {
                 <svg className="w-16 h-16 mb-4 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
                 </svg>
-                <p>Your cart is empty.</p>
-                <p className="text-sm">Scan a barcode or select products to add.</p>
+                <p>{t('pos.cartEmptyTitle')}</p>
+                <p className="text-sm">{t('pos.cartEmptySubtitle')}</p>
               </motion.div>
             ) : (
               <div className="space-y-2 p-2">
@@ -340,7 +340,7 @@ export default function POSPage() {
                     <div className="flex justify-between items-start">
                       <div>
                         <p className="font-medium text-foreground line-clamp-1">{item.product.name}</p>
-                        <p className="text-sm text-primary font-bold">${item.product.price.toFixed(2)} <span className="text-text-secondary text-xs font-normal">/ea</span></p>
+                        <p className="text-sm text-primary font-bold">${item.product.price.toFixed(2)} <span className="text-text-secondary text-xs font-normal">{t('pos.each')}</span></p>
                       </div>
                       <p className="font-bold text-foreground">${(item.product.price * item.quantity).toFixed(2)}</p>
                     </div>
@@ -356,7 +356,7 @@ export default function POSPage() {
                         </button>
                       </div>
                       <button onClick={() => updateQuantity(item.product.id!, -item.quantity)} className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 px-2 py-1.5 rounded-md hover:bg-red-400/10 transition-all opacity-0 group-hover:opacity-100">
-                        Remove
+                        {t('pos.remove')}
                       </button>
                     </div>
                   </motion.div>
@@ -370,15 +370,15 @@ export default function POSPage() {
         <div className="p-6 bg-card border-t border-white/10 shadow-[0_-10px_40px_rgba(0,0,0,0.2)] z-10">
           <div className="space-y-3 mb-6">
             <div className="flex justify-between text-text-secondary">
-              <span>Subtotal</span>
+              <span>{t('pos.subtotal')}</span>
               <span>${subtotal.toFixed(2)}</span>
             </div>
             <div className="flex justify-between text-text-secondary">
-              <span>Tax ({taxRate}%)</span>
+              <span>{t('pos.tax', { rate: taxRate })}</span>
               <span>${taxAmount.toFixed(2)}</span>
             </div>
             <div className="flex justify-between text-xl font-bold text-foreground pt-3 border-t border-white/5">
-              <span>Total</span>
+              <span>{t('pos.total')}</span>
               <span className="text-primary">${total.toFixed(2)}</span>
             </div>
           </div>
@@ -388,7 +388,7 @@ export default function POSPage() {
             disabled={cart.length === 0}
             className="w-full bg-gradient-to-r from-primary to-accent text-background font-bold text-xl py-5 rounded-2xl hover:shadow-[0_0_30px_rgba(32,201,151,0.5)] hover:-translate-y-1 transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:hover:translate-y-0 disabled:hover:shadow-none"
           >
-            Charge ${total.toFixed(2)}
+            {t('pos.chargeTotal', { total: total.toFixed(2) })}
             <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14 5l7 7m0 0l-7 7m7-7H3" />
             </svg>

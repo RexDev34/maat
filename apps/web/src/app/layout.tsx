@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Outfit, Plus_Jakarta_Sans } from "next/font/google";
 import { AuthProvider } from "@/components/auth/AuthProvider";
+import { LanguageProvider } from "@/context/LanguageContext";
+import { AlertModalProvider } from "@/context/AlertModalContext";
+import ScrollIndicatorListener from "@/components/layout/ScrollIndicatorListener";
 import "./globals.css";
 
 const outfit = Outfit({
@@ -14,8 +17,8 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "MAAT - Plataforma de Administración",
-  description: "SaaS multi-tenant para administración de negocios",
+  title: "MAAT - Plataforma de Administración / Business Platform",
+  description: "SaaS multi-tenant para administración de negocios / Multi-tenant business management SaaS",
 };
 
 export default function RootLayout({
@@ -29,9 +32,29 @@ export default function RootLayout({
       className={`${outfit.variable} ${jakarta.variable} h-full antialiased`}
       suppressHydrationWarning
     >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              try {
+                var l = localStorage.getItem('maat_preferred_language') || (navigator.language && navigator.language.startsWith('en') ? 'en' : 'es');
+                document.documentElement.lang = l;
+              } catch (e) {}
+            `,
+          }}
+        />
+      </head>
       <body className="min-h-full flex flex-col" suppressHydrationWarning>
-        <AuthProvider>{children}</AuthProvider>
+        <LanguageProvider>
+          <AlertModalProvider>
+            <AuthProvider>
+              <ScrollIndicatorListener />
+              {children}
+            </AuthProvider>
+          </AlertModalProvider>
+        </LanguageProvider>
       </body>
     </html>
   );
 }
+

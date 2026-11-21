@@ -71,40 +71,69 @@ input[type="number"] {
   -moz-appearance: textfield;
 }
 
-/* Global Subtle Scrollbars */
+/* Auto-hiding Scrollbar: Invisible when idle, visible only when actively scrolling */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color 0.25s ease;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.02);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
+  background: transparent;
   border-radius: 9999px;
+  transition: background-color 0.25s ease;
 }
+
+/* Activated state during active scroll */
+body.is-scrolling ::-webkit-scrollbar-thumb,
+.is-scrolling::-webkit-scrollbar-thumb,
+.is-scrolling *::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+body.is-scrolling,
+.is-scrolling {
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 255, 194, 0.5);
+  background: rgba(0, 255, 194, 0.6) !important;
 }
 
 /* Custom Scrollbar utility class */
 .custom-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+  scrollbar-color: transparent transparent;
   -webkit-overflow-scrolling: touch;
+}
+body.is-scrolling .custom-scrollbar,
+.custom-scrollbar.is-scrolling {
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
 }
 .custom-scrollbar::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 .custom-scrollbar::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.04);
+  background: transparent;
   border-radius: 9999px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.25);
+  background: transparent;
   border-radius: 9999px;
+  transition: background-color 0.25s ease;
+}
+body.is-scrolling .custom-scrollbar::-webkit-scrollbar-thumb,
+.custom-scrollbar.is-scrolling::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: var(--primary);
+  background: var(--primary) !important;
 }

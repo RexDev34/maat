@@ -1,7 +1,7 @@
 import { db } from './firebase';
-import { collection, addDoc, query, where, orderBy, onSnapshot, doc, updateDoc, Timestamp, getDocs } from 'firebase/firestore';
+import { collection, addDoc, query, where, orderBy, onSnapshot, doc, updateDoc, Timestamp, getDocs, limit, writeBatch } from 'firebase/firestore';
 
-export type NotificationType = 'SALE' | 'LOW_STOCK' | 'NEW_CUSTOMER' | 'STAFF' | 'SYSTEM';
+export type NotificationType = 'SALE' | 'LOW_STOCK' | 'NEW_CUSTOMER' | 'STAFF' | 'SYSTEM' | 'SERVICE_ORDER';
 
 export interface AppNotification {
   id?: string;
@@ -44,7 +44,8 @@ export const createNotification = async (
 
 export const subscribeToNotifications = (
   businessId: string,
-  callback: (notifications: AppNotification[]) => void
+  callback: (notifications: AppNotification[]) => void,
+  maxLimit = 30
 ) => {
   if (!businessId) {
     callback([]);
@@ -54,7 +55,8 @@ export const subscribeToNotifications = (
   const notificationsRef = collection(db, 'businesses', businessId, 'notifications');
   const q = query(
     notificationsRef, 
-    orderBy('createdAt', 'desc')
+    orderBy('createdAt', 'desc'),
+    limit(maxLimit)
   );
   
   return onSnapshot(q, (snapshot) => {
@@ -62,8 +64,7 @@ export const subscribeToNotifications = (
     snapshot.forEach((doc) => {
       notifications.push({ id: doc.id, ...doc.data() } as AppNotification);
     });
-    // Optional: limit in memory if not limiting in query (Firestore orderBy and limit on snapshots can be tricky with pagination)
-    callback(notifications.slice(0, 50)); 
+    callback(notifications); 
   });
 };
 
@@ -79,11 +80,16 @@ export const markNotificationAsRead = async (businessId: string, notificationId:
 export const markAllNotificationsAsRead = async (businessId: string) => {
   try {
     const notificationsRef = collection(db, 'businesses', businessId, 'notifications');
-    const q = query(notificationsRef, where('isRead', '==', false));
+    const q = query(notificationsRef, where('isRead', '==', false), limit(100));
     const snapshot = await getDocs(q);
     
-    const promises = snapshot.docs.map(d => updateDoc(d.ref, { isRead: true }));
-    await Promise.all(promises);
+    if (snapshot.empty) return;
+
+    const batch = writeBatch(db);
+    snapshot.docs.forEach(d => {
+      batch.update(d.ref, { isRead: true });
+    });
+    await batch.commit();
   } catch (error) {
     console.error("Error marking all notifications as read:", error);
   }
