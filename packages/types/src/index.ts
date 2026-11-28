@@ -100,6 +100,9 @@ export interface Sale {
   cashierId: string;
   createdAt: any;
   syncedFrom?: 'offline';
+  termsAccepted?: boolean;
+  termsAcceptedAt?: any;
+  termsVersion?: string;
 }
 
 export type ServiceOrderStatus = 
@@ -107,19 +110,43 @@ export type ServiceOrderStatus =
   | 'EN_PROCESO' 
   | 'LISTO' 
   | 'ENTREGADO' 
-  | 'CANCELADO';
+  | 'CANCELADO'
+  | 'ABANDONADO'; // Equipo no retirado tras 30 días de espera; disponible para venta para recuperar costos
 
-export interface DeviceData {
-  type: string;            // ej: "smartphone", "tablet", "laptop"
-  brand: string;           // ej: "Apple", "Samsung", "Xiaomi"
-  model: string;           // ej: "iPhone 13 Pro", "Galaxy A54"
-  imeiOrSerial: string;    // IMEI o número de serie
-  color: string;           // Color del equipo
-  condition: string;       // Condición física al recibir (rayones, golpes, etc.)
+export type NotificationMilestone = 'INITIAL' | 'REMINDER_15' | 'URGENT_25' | 'ABANDONMENT_30' | 'CUSTOM';
+
+export type ServiceItemCategory =
+  | 'smartphone'
+  | 'tablet'
+  | 'computer'
+  | 'audio_video'
+  | 'bicycle'
+  | 'motorcycle'
+  | 'appliance'
+  | 'watch_jewelry'
+  | 'clothing_tailoring'
+  | 'footwear'
+  | 'locksmith'
+  | 'tool_machinery'
+  | 'general_equipment'
+  | 'other';
+
+export interface ServiceItemData {
+  category?: ServiceItemCategory | string;
+  type: string;            // Categoría/tipo legible: ej: "Bicicleta", "Lavadora", "Smartphone", "Reloj"
+  brand: string;           // ej: "Trek", "Whirlpool", "Apple", "Seiko"
+  model: string;           // ej: "Marlin 7", "TurboWash 18kg", "iPhone 13", "Automatic"
+  imeiOrSerial: string;    // Identificador único (IMEI, serie, placa, folio de chasis)
+  identifierLabel?: string;// Label sugerido (ej. "IMEI / Serie", "No. Serie / Modelo", "Placa")
+  color: string;           // Color
+  condition: string;       // Condición física y estética al recibir
   problemDescription: string; // Problema reportado por el cliente
-  accessories: string;     // Accesorios entregados (funda, cargador, cable, etc.)
+  accessories: string;     // Accesorios o piezas entregadas
   observations?: string;   // Observaciones adicionales
 }
+
+// Alias de retrocompatibilidad
+export type DeviceData = ServiceItemData;
 
 export type ServiceOrderPaymentMethod = 'CASH' | 'CARD' | 'TRANSFER';
 
@@ -154,10 +181,14 @@ export type OrderEventType =
   | 'PAYMENT_RECEIVED'
   | 'REFUND_ISSUED'
   | 'WHATSAPP_NOTICE_OPENED'
+  | 'NOTICE_SENT'
   | 'PUBLIC_TOKEN_REGENERATED'
   | 'PDF_GENERATED'
+  | 'TERMS_ACCEPTED'
+  | 'ORDER_SIGNED'
   | 'CANCELLED'
-  | 'DELIVERED';
+  | 'DELIVERED'
+  | 'ABANDONED_DECLARED';
 
 export interface OrderEvent {
   id: string;
@@ -194,10 +225,24 @@ export interface ServiceOrder {
   publicTrackingToken: string;
   publicTrackingTokenCreatedAt: any;
   warrantyDays: number;        // Por defecto 30 días
+  readyAt?: any;               // Fecha en que la orden pasó a LISTO (inicia plazo de 30 días para recoger)
   deliveredAt?: any;
   warrantyEndsAt?: any;
   cancelledAt?: any;
   cancelReason?: string;
+  abandonedAt?: any;           // Fecha en que pasó a ABANDONADO (vencidos 30 días de resguardo)
+  abandonReason?: string;
+  termsAccepted: boolean;      // Aceptación obligatoria de términos y póliza
+  termsAcceptedAt?: any;
+  termsVersion?: string;
+  customerSignature?: string;  // Data URL base64 o SVG de la firma digital
+  signatureMethod?: 'DIGITAL_TOUCH' | 'PHYSICAL';
+  signedAt?: any;              // Timestamp de la firma
+  signedByUserName?: string;   // Nombre o titular capturado al firmar
+  signerIp?: string;
+  signerUserAgent?: string;
+  pickupRemindersSent?: number;
+  lastPickupReminderAt?: any;
   remissionPdfUrl?: string;
   pdfGeneratedAt?: any;
   pdfHash?: string;
@@ -251,11 +296,61 @@ export interface CashShift {
 }
 
 export interface PublicOrderTracking {
+  folio?: string;
+  businessName?: string;
   status: ServiceOrderStatus;
+  itemType?: string;
   brand: string;
   model: string;
   customerName: string;
+  totalQuoted?: number;
+  amountPaid?: number;
   balanceDue: number;
+  warrantyDays?: number;
+  problemDescription?: string;
+  accessories?: string;
+  readyAt?: any;
+  daysWaitingPickup?: number;
+  termsAccepted?: boolean;
+  termsVersion?: string;
+  customerSignature?: string;
+  signedAt?: any;
+  signedByUserName?: string;
+  statusHistory: {
+    status: ServiceOrderStatus;
+    timestamp: any;
+    label: string;
+  }[];
+}
+
+export interface CustomerRemissionNoteView {
+  id: string;
+  folio: string;
+  businessName: string;
+  customerName: string;
+  customerPhone?: string;
+  itemType: string;
+  brand: string;
+  model: string;
+  color: string;
+  problemDescription: string;
+  accessories: string;
+  condition: string;
+  serviceName?: string;
+  totalQuoted: number;
+  amountPaid: number;
+  balanceDue: number;
+  status: ServiceOrderStatus;
+  warrantyDays: number;
+  readyAt?: any;
+  daysWaitingPickup?: number;
+  termsAccepted: boolean;
+  termsAcceptedAt?: any;
+  termsVersion?: string;
+  customerSignature?: string;
+  signedAt?: any;
+  signedByUserName?: string;
+  remissionPdfUrl?: string;
   statusHistory: {
     status: ServiceOrderStatus;
     timestamp: any;

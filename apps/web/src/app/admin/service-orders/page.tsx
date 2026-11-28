@@ -7,6 +7,8 @@ import { getServiceOrders } from '@/lib/service-orders';
 import { ServiceOrder, ServiceOrderStatus } from '@maat/types';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from '@/context/LanguageContext';
+import { calculatePickupWaitingPeriod } from '@maat/core';
+import { OrderPickupNotificationModal } from '@/components/services/OrderPickupNotificationModal';
 
 export default function ServiceOrdersPage() {
   const { user } = useAuth();
@@ -18,12 +20,14 @@ export default function ServiceOrdersPage() {
   // Filters
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | ServiceOrderStatus>('ALL');
+  const [notifyingOrder, setNotifyingOrder] = useState<ServiceOrder | null>(null);
 
   const statusFilters: Array<{ key: 'ALL' | ServiceOrderStatus; label: string }> = [
     { key: 'ALL', label: t('serviceOrders.filterAll') },
     { key: 'RECIBIDO', label: t('serviceOrders.statusReceived') },
     { key: 'EN_PROCESO', label: t('serviceOrders.statusInProgress') },
     { key: 'LISTO', label: t('serviceOrders.statusReady') },
+    { key: 'ABANDONADO', label: 'En Abandono (Venta)' },
     { key: 'ENTREGADO', label: t('serviceOrders.statusDelivered') },
     { key: 'CANCELADO', label: t('serviceOrders.statusCancelled') },
   ];
@@ -54,6 +58,7 @@ export default function ServiceOrdersPage() {
       RECIBIDO: 0,
       EN_PROCESO: 0,
       LISTO: 0,
+      ABANDONADO: 0,
       ENTREGADO: 0,
       CANCELADO: 0,
     };
@@ -120,6 +125,13 @@ export default function ServiceOrdersPage() {
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-cyan-500/10 text-primary border border-cyan-500/20">
             <span className="w-1.5 h-1.5 rounded-full bg-primary"></span>
             {t('serviceOrders.statusReady')}
+          </span>
+        );
+      case 'ABANDONADO':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-950/60 text-rose-300 border border-rose-500/40">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+            Abandono (Venta)
           </span>
         );
       case 'ENTREGADO':
@@ -320,6 +332,19 @@ export default function ServiceOrdersPage() {
                       ) : (
                         <span className="text-xs text-text-secondary/60 italic">{t('serviceOrders.unassigned')}</span>
                       )}
+                      {order.status === 'LISTO' && (
+                        <span
+                          className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md border ${
+                            calculatePickupWaitingPeriod(order.readyAt).isExpired
+                              ? 'bg-rose-500/20 border-rose-500 text-rose-300 animate-pulse'
+                              : calculatePickupWaitingPeriod(order.readyAt).urgencyLevel === 'URGENT'
+                              ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                              : 'bg-white/5 border-white/10 text-primary'
+                          }`}
+                        >
+                          ⏳ {calculatePickupWaitingPeriod(order.readyAt).badgeLabel}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-baseline gap-2">
@@ -364,18 +389,47 @@ export default function ServiceOrdersPage() {
                       )}
                     </div>
 
-                    <Link
-                      href={`/admin/service-orders/${order.id}`}
-                      className="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-primary hover:text-black border border-border group-hover:border-primary/40 text-foreground transition"
-                    >
-                      {t('serviceOrders.manage')}
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      {order.status === 'LISTO' && (
+                        <button
+                          type="button"
+                          onClick={() => setNotifyingOrder(order)}
+                          className="px-3 py-2 rounded-xl text-xs font-semibold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 transition flex items-center gap-1.5"
+                          title="Notificar al cliente (Avisos 30 Días)"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
+                            <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2z" />
+                          </svg>
+                          Notificar
+                        </button>
+                      )}
+
+                      <Link
+                        href={`/admin/service-orders/${order.id}`}
+                        className="px-4 py-2 rounded-xl text-xs font-medium bg-white/5 hover:bg-primary hover:text-black border border-border group-hover:border-primary/40 text-foreground transition"
+                      >
+                        {t('serviceOrders.manage')}
+                      </Link>
+                    </div>
                   </div>
                 </motion.div>
               );
             })}
           </AnimatePresence>
         </div>
+      )}
+
+      {/* Modal de Aviso de Recolección */}
+      {notifyingOrder && (
+        <OrderPickupNotificationModal
+          isOpen={notifyingOrder !== null}
+          onClose={() => setNotifyingOrder(null)}
+          order={notifyingOrder}
+          businessName={user?.memberships?.[0]?.businessName || 'Taller'}
+          userId={user?.uid || ''}
+          userName={user?.displayName || user?.email || 'Personal de taller'}
+          onOrderUpdated={fetchOrders}
+        />
       )}
     </div>
   );

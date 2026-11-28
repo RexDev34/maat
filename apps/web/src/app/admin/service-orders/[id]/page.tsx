@@ -30,10 +30,13 @@ import {
   canDeliverOrder,
   buildWhatsAppNotificationMessage,
   generateWhatsAppLink,
+  calculatePickupWaitingPeriod,
 } from '@maat/core';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAlertModal } from '@/context/AlertModalContext';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { OrderPickupNotificationModal } from '@/components/services/OrderPickupNotificationModal';
+import { TermsAndPoliciesModal } from '@/components/legal/TermsAndPoliciesModal';
 
 export default function ServiceOrderDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -56,6 +59,8 @@ export default function ServiceOrderDetailPage() {
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
+  const [isPickupNoticeModalOpen, setIsPickupNoticeModalOpen] = useState(false);
+  const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
 
   // Form states inside modals
   const [selectedProductId, setSelectedProductId] = useState('');
@@ -503,9 +508,24 @@ export default function ServiceOrderDetailPage() {
             <span className="text-xs font-semibold tracking-wider uppercase text-text-secondary">
               {language === 'en' ? 'Service Progress' : 'Progreso del Servicio'}
             </span>
-            <div className="text-lg font-bold text-foreground">
-              {language === 'en' ? 'Current status: ' : 'Estado actual: '}
-              <span className="text-primary uppercase tracking-wide">{order.status}</span>
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="text-lg font-bold text-foreground">
+                {language === 'en' ? 'Current status: ' : 'Estado actual: '}
+                <span className="text-primary uppercase tracking-wide">{order.status}</span>
+              </div>
+              {order.status === 'LISTO' && (
+                <span
+                  className={`px-2.5 py-1 rounded-xl text-xs font-mono font-bold flex items-center gap-1 border ${
+                    calculatePickupWaitingPeriod(order.readyAt).isExpired
+                      ? 'bg-rose-500/20 border-rose-500 text-rose-300 animate-pulse'
+                      : calculatePickupWaitingPeriod(order.readyAt).urgencyLevel === 'URGENT'
+                      ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                      : 'bg-white/5 border-white/10 text-primary'
+                  }`}
+                >
+                  ⏳ {calculatePickupWaitingPeriod(order.readyAt).badgeLabel}
+                </span>
+              )}
             </div>
           </div>
 
@@ -534,13 +554,13 @@ export default function ServiceOrderDetailPage() {
             {order.status === 'LISTO' && (
               <>
                 <button
-                  onClick={() => setIsWhatsAppModalOpen(true)}
-                  className="px-4 py-2 rounded-xl text-xs font-medium text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 transition flex items-center gap-1.5"
+                  onClick={() => setIsPickupNoticeModalOpen(true)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 transition flex items-center gap-1.5 shadow-sm"
                 >
                   <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
                     <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2z" />
                   </svg>
-                  {t('serviceOrders.notifyWhatsApp')}
+                  Notificar Cliente (Avisos 30 Días)
                 </button>
 
                 <button
@@ -590,6 +610,41 @@ export default function ServiceOrderDetailPage() {
           </div>
         )}
 
+        {/* 30-Day Expired Abandonment Banner if LISTO */}
+        {order.status === 'LISTO' && calculatePickupWaitingPeriod(order.readyAt).isExpired && (
+          <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-200 text-xs flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-2.5">
+              <span className="text-xl">⚠️</span>
+              <div>
+                <strong className="text-white block font-heading text-sm">
+                  Plazo de Resguardo de 30 Días Vencido ({calculatePickupWaitingPeriod(order.readyAt).daysWaiting} días en taller)
+                </strong>
+                El equipo ha causado abandono voluntario conforme a las Políticas y Términos aceptados al ingresar. El taller está facultado para vender este bien mueble para recuperar refacciones y almacenaje.
+              </div>
+            </div>
+            <button
+              onClick={() => setIsPickupNoticeModalOpen(true)}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition shadow-lg shadow-rose-600/30 shrink-0"
+            >
+              Gestionar Venta por Abandono
+            </button>
+          </div>
+        )}
+
+        {/* Abandoned Notice Banner */}
+        {order.status === 'ABANDONADO' && (
+          <div className="p-4 rounded-2xl bg-rose-950/40 border border-rose-500/40 text-rose-200 text-xs space-y-1">
+            <div className="flex items-center gap-2 font-bold text-sm text-rose-300">
+              <span>🏛️</span>
+              <span>Equipo Declarado en Abandono Legal para Venta (Recuperación de Ganancias)</span>
+            </div>
+            <p className="leading-relaxed opacity-90">
+              {order.abandonReason ||
+                'Vencimiento de 30 días naturales de espera sin recolección ni liquidación del bien. El establecimiento está plenamente facultado para enajenar este equipo o aprovechar sus componentes a fin de cubrir los costos incurridos.'}
+            </p>
+          </div>
+        )}
+
         {/* Step indicator */}
         <div className="grid grid-cols-4 gap-2 pt-2">
           {(['RECIBIDO', 'EN_PROCESO', 'LISTO', 'ENTREGADO'] as ServiceOrderStatus[]).map(
@@ -636,16 +691,35 @@ export default function ServiceOrderDetailPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* LEFT COLUMN (2/3) */}
         <div className="lg:col-span-2 space-y-6">
-          {/* Tarjeta de Equipo Celular y Recepción */}
+          {/* Tarjeta de Bien o Equipo y Recepción */}
           <div className="p-6 rounded-2xl bg-card border border-border space-y-4">
-            <h3 className="text-sm font-semibold text-foreground uppercase tracking-wider flex items-center gap-2">
-              <svg className="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
-              </svg>
-              {t('serviceOrders.deviceDetails')}
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-foreground uppercase tracking-wider flex items-center gap-2">
+                <svg className="w-4 h-4 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                </svg>
+                {order.device.type ? `${order.device.type} en Servicio` : t('serviceOrders.deviceDetails')}
+              </h3>
+              {order.customerSignature ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                  Firmado digitalmente
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+                  Firma digital pendiente
+                </span>
+              )}
+            </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
+              <div>
+                <span className="text-text-secondary block">Bien / Tipo:</span>
+                <span className="font-medium text-foreground">
+                  {order.device.type || 'Equipo general'}
+                </span>
+              </div>
               <div>
                 <span className="text-text-secondary block">Marca / Modelo:</span>
                 <span className="font-medium text-foreground">
@@ -657,7 +731,7 @@ export default function ServiceOrderDetailPage() {
                 <span className="font-medium text-foreground">{order.device.color}</span>
               </div>
               <div>
-                <span className="text-text-secondary block">IMEI / Serie:</span>
+                <span className="text-text-secondary block">{order.device.identifierLabel || 'IMEI / Serie / ID'}:</span>
                 <span className="font-mono font-medium text-foreground">{order.device.imeiOrSerial}</span>
               </div>
               <div>
@@ -677,6 +751,21 @@ export default function ServiceOrderDetailPage() {
                 </div>
               )}
             </div>
+
+            {order.customerSignature && order.customerSignature.startsWith('data:image/') && (
+              <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5 flex items-center justify-between text-xs">
+                <div>
+                  <span className="text-text-secondary block text-[11px]">Firma de conformidad del cliente:</span>
+                  <strong className="text-foreground">{order.signedByUserName || order.customerName}</strong>
+                </div>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={order.customerSignature}
+                  alt="Firma del cliente"
+                  className="h-9 max-w-[120px] object-contain filter invert"
+                />
+              </div>
+            )}
 
             <div className="border-t border-border/50 pt-3 space-y-2 text-xs">
               <div>
@@ -1003,6 +1092,32 @@ export default function ServiceOrderDetailPage() {
               )}
             </div>
           </div>
+
+          {/* Marco Legal y Cláusula de Abandono */}
+          <div className="p-5 rounded-2xl bg-card border border-border space-y-2.5">
+            <h3 className="text-xs font-semibold text-text-secondary uppercase tracking-wider flex items-center justify-between">
+              <span>Marco Legal y Póliza</span>
+              <span className="text-[10px] font-mono text-primary font-bold">
+                v{order.termsVersion || '2026.1'}
+              </span>
+            </h3>
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center gap-1.5 text-emerald-400 font-medium">
+                <span>✓</span>
+                <span>Términos y Cláusula de Abandono (30 días)</span>
+              </div>
+              <p className="text-[11px] text-text-secondary leading-snug">
+                El cliente aceptó la Póliza de Garantía de 30 días y la Cláusula de Retención/Venta en caso de no retirar el equipo transcurridos 30 días naturales.
+              </p>
+              <button
+                type="button"
+                onClick={() => setIsTermsModalOpen(true)}
+                className="text-xs text-primary hover:underline font-semibold pt-1 block"
+              >
+                Consultar términos y políticas completas ↗
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1283,6 +1398,26 @@ export default function ServiceOrderDetailPage() {
           </div>
         </div>
       )}
+
+      {/* MODAL: NOTIFICACIÓN Y CONTROL DE 30 DÍAS DE RESGUARDO */}
+      {isPickupNoticeModalOpen && (
+        <OrderPickupNotificationModal
+          isOpen={isPickupNoticeModalOpen}
+          onClose={() => setIsPickupNoticeModalOpen(false)}
+          order={order}
+          businessName={user?.memberships?.[0]?.businessName || 'Taller'}
+          userId={user?.uid || ''}
+          userName={user?.displayName || user?.email || 'Personal de taller'}
+          onOrderUpdated={loadOrderData}
+        />
+      )}
+
+      {/* MODAL: TÉRMINOS Y POLÍTICAS LEGALES */}
+      <TermsAndPoliciesModal
+        isOpen={isTermsModalOpen}
+        onClose={() => setIsTermsModalOpen(false)}
+        initialSectionId="abandonment-clause"
+      />
     </div>
   );
 }

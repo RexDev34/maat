@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { useTranslation } from "@/context/LanguageContext";
 import {
   AIConversation,
@@ -863,6 +864,58 @@ export default function AdminChatSupportPage() {
                       </div>
                     ) : (
                       messages.map((msg) => {
+                        if (msg.contentType === "service_order_card") {
+                          const meta = msg.metadata || {};
+                          return (
+                            <div key={msg.id} className="flex justify-center my-3 w-full">
+                              <div className="max-w-md w-full rounded-2xl bg-gradient-to-b from-card to-card/90 border border-primary/30 p-4 shadow-xl space-y-3">
+                                <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                                  <div className="flex items-center gap-2">
+                                    <span className="w-2.5 h-2.5 rounded-full bg-primary animate-pulse" />
+                                    <span className="font-heading font-bold text-xs text-primary">
+                                      {meta.orderFolio ? `Orden ${meta.orderFolio}` : "Orden de Servicio"}
+                                    </span>
+                                  </div>
+                                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-foreground font-semibold">
+                                    {meta.orderStatus || "RECIBIDO"}
+                                  </span>
+                                </div>
+
+                                {meta.itemSummary && (
+                                  <div className="text-xs font-semibold text-foreground">
+                                    {meta.itemSummary}
+                                  </div>
+                                )}
+
+                                <p className="text-xs text-text-secondary leading-relaxed whitespace-pre-wrap">
+                                  {msg.content}
+                                </p>
+
+                                <div className="flex items-center justify-between pt-2 border-t border-white/5 flex-wrap gap-2">
+                                  {meta.orderId && (
+                                    <Link
+                                      href={`/admin/service-orders/${meta.orderId}`}
+                                      className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                                    >
+                                      Ver orden en administración →
+                                    </Link>
+                                  )}
+                                  {meta.trackingToken && (
+                                    <a
+                                      href={`/track/${meta.trackingToken}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="px-3 py-1.5 rounded-xl bg-primary text-black font-bold text-xs hover:brightness-110 transition shadow-sm"
+                                    >
+                                      Ver Nota y Firma
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        }
+
                         if (msg.senderType === "SYSTEM") {
                           return (
                             <div

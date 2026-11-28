@@ -11,3 +11,4 @@ export function generateLocalId(): string {
 
 export * from './service-orders';
 export * from './ai-chat';
+export * from './legal-policies';

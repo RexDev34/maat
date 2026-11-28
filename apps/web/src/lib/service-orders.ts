@@ -23,6 +23,9 @@ import {
   OrderFinancials,
   DeviceData,
   ServiceOrderPaymentMethod,
+  NotificationMilestone,
+  AIMessage,
+  AIConversation,
 } from '@maat/types';
 import {
   canTransitionStatus,
@@ -32,6 +35,9 @@ import {
   calculateWarrantyDates,
   canAssignTech,
   calculateOrderProfit,
+  formatServiceItemSummary,
+  validateCustomerSignature,
+  buildServiceOrderChatContent,
 } from '@maat/core';
 import { getCachedData, invalidateCache } from './cache';
 import { createNotification } from './notifications';
@@ -50,6 +56,9 @@ export interface CreateServiceOrderInput {
   deposit?: number;
   depositPaymentMethod?: ServiceOrderPaymentMethod;
   warrantyDays?: number;
+  termsAccepted?: boolean;
+  termsAcceptedAt?: any;
+  termsVersion?: string;
 }
 
 /**
@@ -196,6 +205,9 @@ export async function createServiceOrder(
       publicTrackingToken: trackingToken,
       publicTrackingTokenCreatedAt: new Date(),
       warrantyDays: input.warrantyDays || 30,
+      termsAccepted: input.termsAccepted ?? true,
+      termsAcceptedAt: input.termsAcceptedAt || new Date(),
+      termsVersion: input.termsVersion || '2026.1',
       history: initialHistory,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -268,10 +280,41 @@ export async function createServiceOrder(
     businessId,
     'SERVICE_ORDER',
     'Nueva orden de servicio',
-    `Se recibió el equipo ${input.device.brand} ${input.device.model} (${result.folio}).`,
+    `Se recibió el bien ${input.device.brand} ${input.device.model} (${result.folio}).`,
     `/admin/service-orders/${result.orderId}`
   );
   invalidateCache(`service_orders_${businessId}`);
+
+  // Disparar notificación al chat interno de la plataforma para que el cliente firme su nota
+  sendServiceOrderChatNotification({
+    businessId,
+    order: {
+      id: result.orderId,
+      businessId,
+      folio: result.folio,
+      folioNumber: 0,
+      customerId: input.customerId,
+      customerName: input.customerName,
+      customerPhone: input.customerPhone,
+      customerEmail: input.customerEmail,
+      consentWhatsApp: input.consentWhatsApp,
+      device: input.device,
+      totalQuoted: input.totalQuoted,
+      amountPaid: deposit,
+      balanceDue: input.totalQuoted - deposit,
+      status: 'RECIBIDO',
+      termsAccepted: !!input.termsAccepted,
+      publicTrackingToken: result.publicTrackingToken,
+      history: [],
+      parts: [],
+      payments: [],
+      warrantyDays: input.warrantyDays || 30,
+      publicTrackingTokenCreatedAt: new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    },
+    actionRequired: input.termsAccepted ? 'VIEW_NOTE' : 'SIGN_TERMS',
+  }).catch((err) => console.error('Error dispatching initial chat notification:', err));
 
   return result;
 }
@@ -841,6 +884,33 @@ export async function updateServiceOrderStatus(
         byUserName: userName,
         timestamp: now,
       });
+    } else if (nextStatus === 'LISTO') {
+      if (!order.readyAt) {
+        updates.readyAt = serverTimestamp();
+      }
+      history.push({
+        id: `evt_${Date.now()}_ready`,
+        type: 'STATUS_CHANGE',
+        description: `Equipo marcado como LISTO para recolección. Inicia plazo de 30 días de resguardo.`,
+        byUserId: userId,
+        byUserName: userName,
+        timestamp: new Date(),
+        metadata: { previousStatus: order.status, nextStatus: 'LISTO' },
+      });
+    } else if (nextStatus === 'ABANDONADO') {
+      const abandonReason =
+        notes || 'Vencimiento del plazo de 30 días naturales de espera sin recolección ni liquidación del bien.';
+      updates.abandonedAt = serverTimestamp();
+      updates.abandonReason = abandonReason;
+      history.push({
+        id: `evt_${Date.now()}_aband`,
+        type: 'ABANDONED_DECLARED',
+        description: `Equipo declarado formalmente en ABANDONO PARA VENTA para recuperación de costos. Motivo: ${abandonReason}`,
+        byUserId: userId,
+        byUserName: userName,
+        timestamp: new Date(),
+        metadata: { previousStatus: order.status, nextStatus: 'ABANDONADO', reason: abandonReason },
+      });
     } else {
       history.push({
         id: `evt_${Date.now()}_stat`,
@@ -859,6 +929,17 @@ export async function updateServiceOrderStatus(
 
   invalidateCache(`service_orders_${businessId}`);
   invalidateCache(`service_order_${orderId}`);
+
+  // Disparar aviso automático al chat interno de la plataforma
+  getServiceOrderById(businessId, orderId).then((updatedOrder) => {
+    if (updatedOrder) {
+      sendServiceOrderChatNotification({
+        businessId,
+        order: updatedOrder,
+        actionRequired: nextStatus === 'LISTO' ? 'PICKUP_READY' : 'VIEW_NOTE',
+      }).catch((err) => console.error('Error dispatching chat notification on status change:', err));
+    }
+  }).catch((err) => console.error('Error reading order for chat notify:', err));
 }
 
 /**
@@ -1045,6 +1126,70 @@ export async function recordWhatsAppNoticeOpened(
 }
 
 /**
+ * 8.b Registra un aviso formal de recolección (WhatsApp, SMS, etc.) con hito de los 30 días.
+ */
+export async function recordOrderPickupNotice(
+  businessId: string,
+  orderId: string,
+  milestone: string,
+  channel: 'whatsapp' | 'sms' | 'email' | 'call' | 'chat',
+  userId: string,
+  userName: string,
+  messageSnippet?: string
+): Promise<void> {
+  const orderRef = doc(db, `businesses/${businessId}/serviceOrders`, orderId);
+  const snap = await getDoc(orderRef);
+  if (!snap.exists()) return;
+
+  const order = snap.data() as ServiceOrder;
+  const history = order.history || [];
+  const count = (order.pickupRemindersSent || 0) + 1;
+
+  history.push({
+    id: `evt_${Date.now()}_notice`,
+    type: 'NOTICE_SENT',
+    description: `Aviso de recolección #${count} enviado (${milestone.toUpperCase()} vía ${channel.toUpperCase()})`,
+    byUserId: userId,
+    byUserName: userName,
+    timestamp: new Date(),
+    metadata: { milestone, channel, messageSnippet },
+  });
+
+  await setDoc(
+    orderRef,
+    {
+      history,
+      pickupRemindersSent: count,
+      lastPickupReminderAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+  invalidateCache(`service_order_${orderId}`);
+  invalidateCache(`service_orders_${businessId}`);
+}
+
+/**
+ * 8.c Declara formalmente una orden en estado de abandono para venta.
+ */
+export async function declareOrderAbandoned(
+  businessId: string,
+  orderId: string,
+  userId: string,
+  userName: string,
+  reason?: string
+): Promise<void> {
+  await updateServiceOrderStatus(
+    businessId,
+    orderId,
+    'ABANDONADO',
+    userId,
+    userName,
+    reason || 'Vencimiento de 30 días naturales de resguardo. Se inicia proceso de venta para recuperación de costos.'
+  );
+}
+
+/**
  * 9. Regenera el token aleatorio de seguimiento público.
  */
 export async function regeneratePublicTrackingToken(
@@ -1178,4 +1323,219 @@ export async function getOrderFinancials(
     if (!snap.exists()) return null;
     return snap.data() as OrderFinancials;
   }, 5 * 60 * 1000);
+}
+
+/**
+ * 13. Envía una notificación interactiva al chat interno del cliente sobre su orden de servicio.
+ * Permite al cliente abrir su Nota de Remisión, dar seguimiento en tiempo real y firmar digitalmente.
+ */
+export async function sendServiceOrderChatNotification(params: {
+  businessId: string;
+  order: ServiceOrder;
+  actionRequired?: 'SIGN_TERMS' | 'VIEW_NOTE' | 'PICKUP_READY' | 'ABANDONMENT_ALERT';
+  milestone?: NotificationMilestone;
+  customNote?: string;
+  daysWaiting?: number;
+  remainingDays?: number;
+  businessName?: string;
+}): Promise<string | null> {
+  const { businessId, order, actionRequired, milestone, daysWaiting = 0, remainingDays = 30, businessName } = params;
+
+  try {
+    // 1. Buscar si ya existe una conversación con este cliente en Firestore
+    let conversationId: string | null = null;
+    const convColRef = collection(db, `businesses/${businessId}/conversations`);
+
+    if (order.customerId) {
+      const qCust = query(convColRef, where('customerId', '==', order.customerId), limit(1));
+      const snapCust = await getDocs(qCust);
+      if (!snapCust.empty) {
+        conversationId = snapCust.docs[0].id;
+      }
+    }
+
+    if (!conversationId && order.customerPhone) {
+      const cleanPhone = order.customerPhone.trim();
+      const qPhone = query(convColRef, where('customerPhone', '==', cleanPhone), limit(1));
+      const snapPhone = await getDocs(qPhone);
+      if (!snapPhone.empty) {
+        conversationId = snapPhone.docs[0].id;
+      }
+    }
+
+    const now = new Date();
+    const itemSummary = formatServiceItemSummary(order.device);
+
+    // 2. Si no existe conversación, crearla automáticamente
+    if (!conversationId) {
+      const convUniqueId = `conv_cust_${order.customerId || (order.customerPhone ? order.customerPhone.replace(/\D/g, '') : Date.now())}`;
+      const convRef = doc(db, `businesses/${businessId}/conversations`, convUniqueId);
+      const newConv: AIConversation = {
+        id: convUniqueId,
+        businessId,
+        customerId: order.customerId || convUniqueId,
+        customerName: order.customerName,
+        customerPhone: order.customerPhone || '',
+        customerEmail: order.customerEmail || '',
+        channel: 'mobile',
+        status: 'open',
+        controlMode: 'AI_ACTIVE',
+        controlVersion: 1,
+        assignedAdminId: null,
+        assignedAdminName: null,
+        lastMessage: `Orden ${order.folio} registrada`,
+        lastMessageAt: now,
+        lastMessageSenderType: 'SYSTEM',
+        unreadByAdmin: 0,
+        unreadByCustomer: 1,
+        handoffReason: null,
+        handoffRequestedAt: null,
+        pendingSuggestion: null,
+        summary: null,
+        tags: ['servicio', order.folio],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await setDoc(convRef, newConv);
+      conversationId = convUniqueId;
+    }
+
+    // 3. Construir mensaje interactivo con buildServiceOrderChatContent
+    const effectiveAction =
+      actionRequired || (!order.termsAccepted ? 'SIGN_TERMS' : order.status === 'LISTO' ? 'PICKUP_READY' : 'VIEW_NOTE');
+
+    const chatContent = buildServiceOrderChatContent({
+      businessName: businessName || 'Servicio Técnico MAAT',
+      customerName: order.customerName,
+      folio: order.folio,
+      itemSummary,
+      status: order.status,
+      totalQuoted: order.totalQuoted,
+      amountPaid: order.amountPaid,
+      balanceDue: order.balanceDue,
+      termsAccepted: !!order.termsAccepted,
+      actionRequired: effectiveAction,
+      milestone,
+      daysWaiting,
+      remainingDays,
+    });
+
+    const msgId = `msg_order_${order.id}_${Date.now()}`;
+    const msgRef = doc(db, `businesses/${businessId}/conversations/${conversationId}/messages`, msgId);
+
+    const message: AIMessage = {
+      id: msgId,
+      conversationId,
+      businessId,
+      senderId: 'system_service_orders',
+      senderName: businessName || 'Sistema MAAT',
+      senderType: 'SYSTEM',
+      content: `${chatContent.title}\n\n${chatContent.body}`,
+      contentType: 'service_order_card',
+      createdAt: now,
+      status: 'delivered',
+      metadata: {
+        orderId: order.id,
+        orderFolio: order.folio,
+        orderStatus: order.status,
+        actionRequired: effectiveAction,
+        trackingToken: order.publicTrackingToken,
+        itemSummary,
+        milestone,
+      },
+      replyTo: null,
+      requestId: `req_${Date.now()}`,
+    };
+
+    await setDoc(msgRef, message);
+
+    // 4. Actualizar estado de la conversación
+    const convRef = doc(db, `businesses/${businessId}/conversations`, conversationId);
+    await setDoc(
+      convRef,
+      {
+        lastMessage: `${chatContent.title}: ${chatContent.body.slice(0, 80)}...`,
+        lastMessageAt: now,
+        lastMessageSenderType: 'SYSTEM',
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+
+    return conversationId;
+  } catch (error) {
+    console.error('Error al enviar notificación por chat interno:', error);
+    return null;
+  }
+}
+
+/**
+ * 14. Registra la firma digital de aceptación de la Nota de Remisión y Términos por parte del cliente.
+ */
+export async function signServiceOrderTerms(params: {
+  businessId: string;
+  orderId: string;
+  signatureData: string;
+  signerName: string;
+  termsAccepted: boolean;
+  termsVersion?: string;
+  signerIp?: string;
+  signerUserAgent?: string;
+}): Promise<{ success: boolean; signedAt: Date }> {
+  const { businessId, orderId, signatureData, signerName, termsAccepted, termsVersion = '2026.1', signerIp, signerUserAgent } = params;
+
+  if (!termsAccepted) {
+    throw new Error('Es obligatorio aceptar los Términos de Servicio y la Política de Resguardo para firmar.');
+  }
+
+  const sigValidation = validateCustomerSignature(signatureData);
+  if (!sigValidation.valid) {
+    throw new Error(sigValidation.reason || 'Firma digital inválida.');
+  }
+
+  const orderRef = doc(db, `businesses/${businessId}/serviceOrders`, orderId);
+  const now = new Date();
+
+  await runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(orderRef);
+    if (!snap.exists()) throw new Error('Orden no encontrada.');
+
+    const order = snap.data() as ServiceOrder;
+    const history = order.history || [];
+
+    history.push({
+      id: `evt_${Date.now()}_signed`,
+      type: 'TERMS_ACCEPTED',
+      description: `Nota de remisión y póliza firmadas digitalmente por ${signerName}.`,
+      byUserId: 'customer',
+      byUserName: signerName,
+      timestamp: now,
+      metadata: {
+        signatureMethod: 'DIGITAL_TOUCH',
+        termsVersion,
+        signerIp: signerIp || null,
+        signerUserAgent: signerUserAgent || null,
+      },
+    });
+
+    transaction.update(orderRef, {
+      termsAccepted: true,
+      termsAcceptedAt: now,
+      termsVersion,
+      customerSignature: signatureData,
+      signatureMethod: 'DIGITAL_TOUCH',
+      signedAt: now,
+      signedByUserName: signerName,
+      signerIp: signerIp || null,
+      signerUserAgent: signerUserAgent || null,
+      history,
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  invalidateCache(`service_orders_${businessId}`);
+  invalidateCache(`service_order_${orderId}`);
+
+  return { success: true, signedAt: now };
 }

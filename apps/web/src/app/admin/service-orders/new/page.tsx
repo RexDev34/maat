@@ -9,8 +9,9 @@ import { getCustomers, addCustomer, Customer } from '@/lib/customers';
 import { getServices, Service } from '@/lib/services';
 import { createServiceOrder, CreateServiceOrderInput } from '@/lib/service-orders';
 import { ServiceOrderPaymentMethod } from '@maat/types';
-import { validateDeposit } from '@maat/core';
+import { validateDeposit, validateTermsAcceptance, CURRENT_LEGAL_VERSION } from '@maat/core';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { TermsAndPoliciesModal } from '@/components/legal/TermsAndPoliciesModal';
 
 const COMMON_BRANDS = [
   'Apple',
@@ -74,6 +75,8 @@ export default function NewServiceOrderPage() {
   const [deposit, setDeposit] = useState<string>('0');
   const [depositMethod, setDepositMethod] = useState<ServiceOrderPaymentMethod>('CASH');
   const [warrantyDays, setWarrantyDays] = useState<number>(30);
+  const [termsAccepted, setTermsAccepted] = useState<boolean>(false);
+  const [isTermsModalOpen, setIsTermsModalOpen] = useState<boolean>(false);
 
   useEffect(() => {
     if (!user?.currentBusinessId) return;
@@ -170,6 +173,11 @@ export default function NewServiceOrderPage() {
       setError(depositValidation.error || 'Anticipo inválido.');
       return;
     }
+    const termsCheck = validateTermsAcceptance(termsAccepted);
+    if (!termsCheck.valid) {
+      setError(termsCheck.error || 'Es obligatorio que el cliente acepte los Términos de Servicio y la Cláusula de Abandono a 30 días.');
+      return;
+    }
 
     setSubmitting(true);
 
@@ -202,6 +210,15 @@ export default function NewServiceOrderPage() {
       const finalBrand = brand === 'Otro' ? customBrand.trim() || 'Genérico' : brand;
       const selectedService = services.find((s) => s.id === selectedServiceId);
 
+      const identifierLabel =
+        deviceType === 'Bicicleta'
+          ? 'No. Serie / Cuadro'
+          : deviceType === 'Motocicleta'
+          ? 'No. Serie / Placa / Motor'
+          : ['Smartphone', 'Tablet'].includes(deviceType)
+          ? 'IMEI o Número de Serie'
+          : 'Identificador / Serie / Folio';
+
       const input: CreateServiceOrderInput = {
         customerId: finalCustomerId,
         customerName: customerName.trim(),
@@ -209,10 +226,12 @@ export default function NewServiceOrderPage() {
         customerEmail: customerEmail.trim() || undefined,
         consentWhatsApp,
         device: {
+          category: deviceType.toLowerCase(),
           type: deviceType,
           brand: finalBrand,
           model: model.trim(),
           imeiOrSerial: imeiOrSerial.trim() || 'S/N',
+          identifierLabel,
           color: color.trim() || 'No especificado',
           condition: condition.trim() || 'Sin detalles previos anotados',
           problemDescription: problemDescription.trim(),
@@ -226,6 +245,9 @@ export default function NewServiceOrderPage() {
         deposit: numDeposit,
         depositPaymentMethod: numDeposit > 0 ? depositMethod : undefined,
         warrantyDays: warrantyDays || 30,
+        termsAccepted,
+        termsAcceptedAt: termsAccepted ? new Date().toISOString() : undefined,
+        termsVersion: CURRENT_LEGAL_VERSION,
       };
 
       const result = await createServiceOrder(
@@ -405,11 +427,17 @@ export default function NewServiceOrderPage() {
                 value={deviceType}
                 onChange={setDeviceType}
                 options={[
-                  { value: 'Smartphone', label: 'Smartphone' },
-                  { value: 'Tablet', label: 'Tablet' },
-                  { value: 'Smartwatch', label: 'Smartwatch' },
-                  { value: 'Laptop', label: 'Laptop' },
-                  { value: 'Otro', label: language === 'en' ? 'Other device' : 'Otro dispositivo' },
+                  { value: 'Smartphone', label: 'Celular / Smartphone' },
+                  { value: 'Tablet', label: 'Tablet / iPad' },
+                  { value: 'Laptop', label: 'Laptop / Computadora' },
+                  { value: 'Bicicleta', label: 'Bicicleta' },
+                  { value: 'Motocicleta', label: 'Motocicleta / Mecánica' },
+                  { value: 'Electrodoméstico', label: 'Electrodoméstico (Línea blanca)' },
+                  { value: 'Reloj', label: 'Reloj / Joyería' },
+                  { value: 'Audio / Video', label: 'Audio / Video / Pantalla' },
+                  { value: 'Prenda / Calzado', label: 'Sastrería / Calzado' },
+                  { value: 'Herramienta', label: 'Herramienta / Cerrajería' },
+                  { value: 'Otro', label: 'Otro bien o equipo' },
                 ]}
               />
             </div>
@@ -475,13 +503,27 @@ export default function NewServiceOrderPage() {
 
             <div>
               <label className="block text-xs font-medium text-text-secondary mb-1.5">
-                {t('serviceOrders.imeiOrSerial')}
+                {deviceType === 'Bicicleta'
+                  ? 'No. Serie / Cuadro'
+                  : deviceType === 'Motocicleta'
+                  ? 'No. Serie / Placa / Motor'
+                  : ['Smartphone', 'Tablet'].includes(deviceType)
+                  ? t('serviceOrders.imeiOrSerial')
+                  : 'Identificador único / No. Serie / Folio'}
               </label>
               <input
                 type="text"
                 value={imeiOrSerial}
                 onChange={(e) => setImeiOrSerial(e.target.value)}
-                placeholder="Ej. 358291048291039"
+                placeholder={
+                  deviceType === 'Bicicleta'
+                    ? 'Ej. WTU294C0123S'
+                    : deviceType === 'Motocicleta'
+                    ? 'Ej. 3ABC123 o Placa 45XYZ'
+                    : ['Smartphone', 'Tablet'].includes(deviceType)
+                    ? 'Ej. 358291048291039'
+                    : 'Ej. S/N o código único'
+                }
                 className="w-full px-3.5 py-2.5 bg-background border border-border rounded-xl text-foreground font-mono text-sm focus:outline-none focus:border-primary transition"
               />
             </div>
@@ -703,6 +745,36 @@ export default function NewServiceOrderPage() {
                 {t('serviceOrders.totalQuoted')}: ${numQuoted.toFixed(2)} | {t('serviceOrders.depositPaid')}: ${numDeposit.toFixed(2)}
               </div>
             </div>
+
+            {/* Aceptación Obligatoria de Términos y Cláusula de Abandono (30 días) */}
+            <div className="md:col-span-2 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/25 space-y-2">
+              <div className="flex items-start gap-3">
+                <input
+                  id="terms-acceptance-checkbox"
+                  type="checkbox"
+                  required
+                  checked={termsAccepted}
+                  onChange={(e) => setTermsAccepted(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded border-amber-500/40 text-primary focus:ring-primary focus:ring-offset-0 bg-background cursor-pointer shrink-0"
+                />
+                <label
+                  htmlFor="terms-acceptance-checkbox"
+                  className="text-xs text-foreground/90 leading-relaxed cursor-pointer select-none"
+                >
+                  <strong className="text-amber-300">Aceptación Obligatoria de Términos y Cláusula de Abandono (30 días):</strong>{' '}
+                  El cliente acepta formalmente los Términos de Servicio, Póliza de Garantía de 30 días, Aviso de Privacidad y la Cláusula de Resguardo y Abandono.
+                  Reconoce que a partir de la notificación de "Listo", cuenta con 30 días naturales para liquidar y retirar su equipo; vencido el plazo,
+                  el establecimiento queda expresamente facultado para venderlo o disponer de él para recuperar costos de refacciones y almacenaje.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setIsTermsModalOpen(true)}
+                    className="text-primary hover:underline font-semibold ml-1 inline-flex items-center"
+                  >
+                    Ver términos y políticas completas ↗
+                  </button>
+                </label>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -716,7 +788,7 @@ export default function NewServiceOrderPage() {
           </Link>
           <button
             type="submit"
-            disabled={submitting || !depositValidation.valid || numQuoted <= 0}
+            disabled={submitting || !depositValidation.valid || numQuoted <= 0 || !termsAccepted}
             className="px-6 py-2.5 rounded-xl text-sm font-medium text-black bg-primary hover:bg-primary/90 transition shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             {submitting ? (
@@ -745,6 +817,13 @@ export default function NewServiceOrderPage() {
           </button>
         </div>
       </form>
+
+      {/* Modal de Políticas y Términos */}
+      <TermsAndPoliciesModal
+        isOpen={isTermsModalOpen}
+        onClose={() => setIsTermsModalOpen(false)}
+        onAccept={() => setTermsAccepted(true)}
+      />
     </div>
   );
 }

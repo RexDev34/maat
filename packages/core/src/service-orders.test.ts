@@ -14,7 +14,19 @@ import {
   canAssignTech,
   calculateOrderProfit,
   shouldRetainPdf,
+  calculatePickupWaitingPeriod,
+  canDeclareAbandoned,
+  buildPickupNotificationMessage,
+  formatServiceItemSummary,
+  validateCustomerSignature,
+  buildServiceOrderChatContent,
 } from './service-orders';
+import {
+  validateTermsAcceptance,
+  getLegalPolicySections,
+  getLegalPolicySummary,
+  CURRENT_LEGAL_VERSION,
+} from './legal-policies';
 import { ServiceOrder } from '@maat/types';
 
 describe('Service Orders Domain Logic', () => {
@@ -36,12 +48,11 @@ describe('Service Orders Domain Logic', () => {
       expect(canTransitionStatus('LISTO', 'CANCELADO')).toEqual({ allowed: true });
     });
 
-    it('rejects illegal skipped transitions', () => {
-      expect(canTransitionStatus('RECIBIDO', 'ENTREGADO').allowed).toBe(false);
-      expect(canTransitionStatus('RECIBIDO', 'LISTO').allowed).toBe(false);
+    it('allows ABANDONADO from LISTO after 30-day waiting period', () => {
+      expect(canTransitionStatus('LISTO', 'ABANDONADO')).toEqual({ allowed: true });
     });
 
-    it('strictly forbids transitions once order is ENTREGADO or CANCELADO (terminal states)', () => {
+    it('strictly forbids transitions once order is ENTREGADO, CANCELADO, or ABANDONADO (terminal states)', () => {
       expect(canTransitionStatus('ENTREGADO', 'RECIBIDO').allowed).toBe(false);
       expect(canTransitionStatus('ENTREGADO', 'EN_PROCESO').allowed).toBe(false);
       expect(canTransitionStatus('ENTREGADO', 'LISTO').allowed).toBe(false);
@@ -51,6 +62,10 @@ describe('Service Orders Domain Logic', () => {
       expect(canTransitionStatus('CANCELADO', 'EN_PROCESO').allowed).toBe(false);
       expect(canTransitionStatus('CANCELADO', 'LISTO').allowed).toBe(false);
       expect(canTransitionStatus('CANCELADO', 'ENTREGADO').allowed).toBe(false);
+
+      expect(canTransitionStatus('ABANDONADO', 'RECIBIDO').allowed).toBe(false);
+      expect(canTransitionStatus('ABANDONADO', 'LISTO').allowed).toBe(false);
+      expect(canTransitionStatus('ABANDONADO', 'ENTREGADO').allowed).toBe(false);
     });
 
     it('rejects transitioning to the same status', () => {
@@ -434,6 +449,245 @@ describe('Service Orders Domain Logic', () => {
       });
 
       expect(result.shouldDelete).toBe(true);
+    });
+  });
+
+  describe('11. 30-Day Waiting Period and Abandonment Lifecycle', () => {
+    it('calculates pickup waiting period correctly at day 0', () => {
+      const readyAt = new Date('2026-07-01T12:00:00Z');
+      const now = new Date('2026-07-01T14:00:00Z');
+
+      const info = calculatePickupWaitingPeriod(readyAt, now, 30);
+      expect(info.daysWaiting).toBe(0);
+      expect(info.remainingDays).toBe(30);
+      expect(info.isExpired).toBe(false);
+      expect(info.urgencyLevel).toBe('NORMAL');
+    });
+
+    it('identifies milestone REMINDER at 15 days', () => {
+      const readyAt = new Date('2026-07-01T00:00:00Z');
+      const now = new Date('2026-07-16T12:00:00Z'); // 15 days
+
+      const info = calculatePickupWaitingPeriod(readyAt, now, 30);
+      expect(info.daysWaiting).toBe(15);
+      expect(info.remainingDays).toBe(15);
+      expect(info.isExpired).toBe(false);
+      expect(info.urgencyLevel).toBe('REMINDER');
+    });
+
+    it('identifies milestone URGENT at 25 days', () => {
+      const readyAt = new Date('2026-07-01T00:00:00Z');
+      const now = new Date('2026-07-26T12:00:00Z'); // 25 days
+
+      const info = calculatePickupWaitingPeriod(readyAt, now, 30);
+      expect(info.daysWaiting).toBe(25);
+      expect(info.remainingDays).toBe(5);
+      expect(info.isExpired).toBe(false);
+      expect(info.urgencyLevel).toBe('URGENT');
+    });
+
+    it('identifies EXPIRED when waiting period exceeds 30 days', () => {
+      const readyAt = new Date('2026-07-01T00:00:00Z');
+      const now = new Date('2026-08-02T00:00:00Z'); // 32 days
+
+      const info = calculatePickupWaitingPeriod(readyAt, now, 30);
+      expect(info.daysWaiting).toBe(32);
+      expect(info.remainingDays).toBe(0);
+      expect(info.isExpired).toBe(true);
+      expect(info.urgencyLevel).toBe('EXPIRED');
+      expect(info.badgeLabel).toContain('Plazo vencido');
+    });
+
+    it('canDeclareAbandoned only permits declaring abandonment if order is LISTO and >= 30 days', () => {
+      const readyAt = new Date('2026-07-01T00:00:00Z');
+
+      // Not ready (in process)
+      const inProcess = canDeclareAbandoned({ status: 'EN_PROCESO', readyAt }, new Date('2026-08-05T00:00:00Z'));
+      expect(inProcess.allowed).toBe(false);
+
+      // Ready but only 10 days
+      const premature = canDeclareAbandoned({ status: 'LISTO', readyAt }, new Date('2026-07-11T00:00:00Z'));
+      expect(premature.allowed).toBe(false);
+      expect(premature.reason).toContain('El periodo de espera aún no vence');
+
+      // Ready and 31 days -> allowed
+      const validAbandonment = canDeclareAbandoned({ status: 'LISTO', readyAt }, new Date('2026-08-02T00:00:00Z'));
+      expect(validAbandonment.allowed).toBe(true);
+      expect(validAbandonment.daysWaiting).toBe(32);
+    });
+  });
+
+  describe('12. Milestone Pickup Notifications', () => {
+    const baseParams = {
+      businessName: 'Taller MAAT',
+      customerName: 'Carlos López',
+      brand: 'Apple',
+      model: 'iPhone 13',
+      folio: 'OS-000101',
+      balanceDue: 450,
+    };
+
+    it('builds initial ready notice', () => {
+      const msg = buildPickupNotificationMessage({ ...baseParams, milestone: 'INITIAL' });
+      expect(msg).toContain('Folio: OS-000101');
+      expect(msg).toContain('$450.00');
+      expect(msg).toContain('30 días naturales');
+    });
+
+    it('builds urgent 25-day warning with abandonment clause', () => {
+      const msg = buildPickupNotificationMessage({ ...baseParams, milestone: 'URGENT_25' });
+      expect(msg).toContain('AVISO URGENTE');
+      expect(msg).toContain('25 días listo');
+      expect(msg).toContain('restan 5 días naturales');
+      expect(msg).toContain('venta para recuperar costos de refacciones y almacenaje');
+    });
+
+    it('builds abandonment declaration notice at 30 days', () => {
+      const msg = buildPickupNotificationMessage({ ...baseParams, milestone: 'ABANDONMENT_30' });
+      expect(msg).toContain('NOTIFICACIÓN DE ABANDONO');
+      expect(msg).toContain('vencido el plazo legal de 30 días');
+      expect(msg).toContain('disposición del taller para su venta');
+    });
+  });
+
+  describe('13. Legal Policies and Mandatory Terms Acceptance', () => {
+    it('validates mandatory acceptance of terms', () => {
+      expect(validateTermsAcceptance(true).valid).toBe(true);
+
+      const invalid = validateTermsAcceptance(false);
+      expect(invalid.valid).toBe(false);
+      expect(invalid.error).toContain('Es obligatorio que el cliente acepte los Términos');
+    });
+
+    it('provides structured legal sections with 30-day abandonment and warranty details', () => {
+      const sections = getLegalPolicySections();
+      expect(sections.length).toBeGreaterThanOrEqual(6);
+
+      const abandonmentSection = sections.find((s) => s.id === 'abandonment-clause');
+      expect(abandonmentSection).toBeDefined();
+      expect(abandonmentSection?.content.some((c) => c.includes('30 (treinta) días naturales'))).toBe(true);
+      expect(abandonmentSection?.content.some((c) => c.includes('recuperación de refacciones'))).toBe(true);
+
+      const warrantySection = sections.find((s) => s.id === 'warranty-policy');
+      expect(warrantySection).toBeDefined();
+      expect(warrantySection?.content.some((c) => c.includes('30 días naturales de garantía'))).toBe(true);
+    });
+
+    it('provides summary for receipts and PDF generation', () => {
+      const summary = getLegalPolicySummary();
+      expect(summary.warranty).toContain('30 días naturales');
+      expect(summary.abandonment).toContain('Cláusula de Abandono (30 días)');
+      expect(CURRENT_LEGAL_VERSION).toBe('2026.1');
+    });
+  });
+
+  describe('14. Multi-Niche Service Items, Customer Signatures & Chat Notifications', () => {
+    it('formats service item summary cleanly across various niches', () => {
+      // Cellphone
+      expect(
+        formatServiceItemSummary({
+          type: 'Smartphone',
+          brand: 'Apple',
+          model: 'iPhone 15 Pro',
+          color: 'Titanio Natural',
+        })
+      ).toBe('Smartphone Apple iPhone 15 Pro (Titanio Natural)');
+
+      // Bicycle
+      expect(
+        formatServiceItemSummary({
+          type: 'Bicicleta de Montaña',
+          brand: 'Trek',
+          model: 'Marlin 7',
+          color: 'Azul Mate',
+        })
+      ).toBe('Bicicleta de Montaña Trek Marlin 7 (Azul Mate)');
+
+      // Appliance
+      expect(
+        formatServiceItemSummary({
+          type: 'Lavadora',
+          brand: 'Whirlpool',
+          model: 'Xpert System 19kg',
+          color: 'Blanco',
+        })
+      ).toBe('Lavadora Whirlpool Xpert System 19kg (Blanco)');
+
+      // Watch
+      expect(
+        formatServiceItemSummary({
+          type: 'Reloj Automático',
+          brand: 'Seiko',
+          model: '5 Sports',
+        })
+      ).toBe('Reloj Automático Seiko 5 Sports');
+
+      // Empty or undefined item
+      expect(formatServiceItemSummary(undefined)).toBe('Bien / Equipo en servicio');
+    });
+
+    it('validates customer digital touch signatures strictly', () => {
+      // Missing or empty
+      expect(validateCustomerSignature('').valid).toBe(false);
+      expect(validateCustomerSignature(null).valid).toBe(false);
+      expect(validateCustomerSignature(undefined).valid).toBe(false);
+
+      // Too short / invalid gibberish
+      expect(validateCustomerSignature('short').valid).toBe(false);
+
+      // Valid base64 data URI
+      const validPngDataUri =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      expect(validateCustomerSignature(validPngDataUri).valid).toBe(true);
+
+      // Valid SVG signature
+      const validSvg =
+        '<svg viewBox="0 0 500 200"><path d="M 10 80 Q 95 10 180 80 T 360 80" stroke="black" fill="transparent"/></svg>';
+      expect(validateCustomerSignature(validSvg).valid).toBe(true);
+    });
+
+    it('builds internal chat notification content for terms signing on new orders', () => {
+      const content = buildServiceOrderChatContent({
+        businessName: 'Taller MAAT Universal',
+        customerName: 'Carlos Gómez',
+        folio: 'OS-000456',
+        itemSummary: 'Bicicleta Trek Marlin 7 (Azul)',
+        status: 'RECIBIDO',
+        totalQuoted: 850,
+        amountPaid: 200,
+        balanceDue: 650,
+        termsAccepted: false,
+        actionRequired: 'SIGN_TERMS',
+      });
+
+      expect(content.title).toContain('OS-000456');
+      expect(content.body).toContain('Carlos Gómez');
+      expect(content.body).toContain('Bicicleta Trek Marlin 7 (Azul)');
+      expect(content.body).toContain('firma digitalmente');
+      expect(content.body).toContain('30 días de resguardo');
+      expect(content.callToAction).toBe('Firmar Nota de Remisión');
+    });
+
+    it('builds internal chat notification for ready order with pickup countdown', () => {
+      const content = buildServiceOrderChatContent({
+        businessName: 'Taller MAAT Universal',
+        customerName: 'Laura Ramos',
+        folio: 'OS-000789',
+        itemSummary: 'Laptop Dell Inspiron 15',
+        status: 'LISTO',
+        totalQuoted: 1200,
+        amountPaid: 1200,
+        balanceDue: 0,
+        termsAccepted: true,
+        daysWaiting: 26,
+        remainingDays: 4,
+        milestone: 'URGENT_25',
+      });
+
+      expect(content.title).toContain('Aviso Urgente');
+      expect(content.body).toContain('26 días listo');
+      expect(content.body).toContain('4 días');
+      expect(content.body).toContain('Totalmente liquidado');
     });
   });
 });

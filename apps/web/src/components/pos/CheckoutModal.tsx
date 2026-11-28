@@ -6,6 +6,7 @@ import { PaymentMethod } from '@/lib/sales';
 import { getCustomers, Customer } from '@/lib/customers';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useTranslation } from '@/context/LanguageContext';
+import { TermsAndPoliciesModal } from '@/components/legal/TermsAndPoliciesModal';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -27,6 +28,8 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   
@@ -34,9 +37,10 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
   const change = Math.max(0, numericAmountPaid - total);
   
   const canConfirm = 
-    paymentMethod === 'CARD' || 
+    termsAccepted &&
+    (paymentMethod === 'CARD' || 
     (paymentMethod === 'CASH' && numericAmountPaid >= total) ||
-    (paymentMethod === 'TRANSFER' && receiptFile !== null);
+    (paymentMethod === 'TRANSFER' && receiptFile !== null));
 
   useEffect(() => {
     if (user?.currentBusinessId && isOpen) {
@@ -53,6 +57,7 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
       setReceiptPreview('');
       setSelectedCustomerId('');
       setIsCustomerDropdownOpen(false);
+      setTermsAccepted(false);
     }
   }, [isOpen]);
 
@@ -293,6 +298,37 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
                 </motion.div>
               )}
             </AnimatePresence>
+
+            {/* Aceptación Obligatoria de Políticas de Venta y Garantía */}
+            <div className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/10 space-y-1.5">
+              <div className="flex items-start gap-2.5">
+                <input
+                  id="pos-terms-checkbox"
+                  type="checkbox"
+                  required
+                  checked={termsAccepted}
+                  onChange={(e) => setTermsAccepted(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded border-white/20 text-primary focus:ring-primary focus:ring-offset-0 bg-black/40 cursor-pointer shrink-0"
+                />
+                <label
+                  htmlFor="pos-terms-checkbox"
+                  className="text-xs text-text-secondary leading-snug cursor-pointer select-none"
+                >
+                  El cliente acepta las{' '}
+                  <strong className="text-foreground font-semibold">
+                    Políticas de Venta, Devoluciones (7 días) y Garantía
+                  </strong>
+                  .{' '}
+                  <button
+                    type="button"
+                    onClick={() => setIsTermsModalOpen(true)}
+                    className="text-primary hover:underline font-semibold inline-flex items-center"
+                  >
+                    Ver términos ↗
+                  </button>
+                </label>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -317,6 +353,14 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
           </button>
         </div>
       </motion.div>
+
+      {/* Modal de Políticas Legales */}
+      <TermsAndPoliciesModal
+        isOpen={isTermsModalOpen}
+        onClose={() => setIsTermsModalOpen(false)}
+        onAccept={() => setTermsAccepted(true)}
+        initialSectionId="claims-returns"
+      />
     </div>
   );
 }

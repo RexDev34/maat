@@ -4,7 +4,14 @@ export type ControlMode = 'AI_ACTIVE' | 'HUMAN_ACTIVE' | 'AI_ASSISTED';
 
 export type MessageSenderType = 'CUSTOMER' | 'AI' | 'ADMIN' | 'SYSTEM';
 
-export type MessageContentType = 'text' | 'product_card' | 'service_card' | 'system_event' | 'handoff_request';
+export type MessageContentType =
+  | 'text'
+  | 'product_card'
+  | 'service_card'
+  | 'system_event'
+  | 'handoff_request'
+  | 'service_order_card'
+  | 'remission_note_card';
 
 export type MessageDeliveryStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'rejected_stale';
 
@@ -125,6 +132,14 @@ export interface AIMessageMetadata {
   handoffTriggered?: boolean;
   handoffReason?: string;
   approvedByAdminId?: string;
+  // Metadatos para tarjetas de órdenes de servicio y seguimiento en chat
+  orderId?: string;
+  orderFolio?: string;
+  orderStatus?: string;
+  actionRequired?: 'SIGN_TERMS' | 'VIEW_NOTE' | 'PICKUP_READY' | 'ABANDONMENT_ALERT';
+  trackingToken?: string;
+  itemSummary?: string;
+  milestone?: string;
 }
 
 export interface AIMessage {

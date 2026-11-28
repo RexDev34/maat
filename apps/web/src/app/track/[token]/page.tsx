@@ -5,6 +5,8 @@ import { useParams } from 'next/navigation';
 import { PublicOrderTracking, ServiceOrderStatus } from '@maat/types';
 import { useTranslation } from '@/context/LanguageContext';
 import { LanguageToggle } from '@/components/layout/LanguageToggle';
+import { DigitalSignaturePad } from '@/components/services/DigitalSignaturePad';
+import { TermsAndPoliciesModal } from '@/components/legal/TermsAndPoliciesModal';
 
 export default function PublicTrackingPage() {
   const params = useParams<{ token: string }>();
@@ -15,6 +17,9 @@ export default function PublicTrackingPage() {
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
+  const [isPoliciesOpen, setIsPoliciesOpen] = useState(false);
+  const [isSigning, setIsSigning] = useState(false);
+  const [signSuccessMessage, setSignSuccessMessage] = useState<string | null>(null);
 
   const fetchTracking = async () => {
     if (!token) {
@@ -53,6 +58,33 @@ export default function PublicTrackingPage() {
   useEffect(() => {
     fetchTracking();
   }, [token]);
+
+  const handleConfirmSignature = async (signatureDataUrl: string, signerName: string) => {
+    if (!token) return;
+    setIsSigning(true);
+    try {
+      const res = await fetch(`/api/track/${token}/sign`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          signatureData: signatureDataUrl,
+          signerName,
+          termsAccepted: true,
+          termsVersion: '2026.1',
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Error al guardar la firma.');
+      }
+
+      setSignSuccessMessage('¡Nota de remisión firmada con éxito! El servicio ha sido formalmente autorizado.');
+      await fetchTracking();
+    } finally {
+      setIsSigning(false);
+    }
+  };
 
   const getStatusConfig = (status: ServiceOrderStatus) => {
     switch (status) {
@@ -101,6 +133,15 @@ export default function PublicTrackingPage() {
           border: 'border-rose-500/30',
           stepIndex: -1,
         };
+      case 'ABANDONADO':
+        return {
+          title: 'Objeto en Abandono Legal para Venta',
+          subtitle: 'El plazo legal de 30 días naturales para retiro ha vencido sin liquidación ni recolección. Conforme a los términos pactados, el bien mueble ha pasado a proceso de venta para recuperación de costos.',
+          color: 'text-rose-300',
+          bg: 'bg-rose-950/60',
+          border: 'border-rose-500/40',
+          stepIndex: -1,
+        };
     }
   };
 
@@ -111,11 +152,18 @@ export default function PublicTrackingPage() {
     { label: t('tracking.stepDelivered'), idx: 3 },
   ];
 
+  const daysWaiting = tracking?.daysWaitingPickup ?? 0;
+  const remainingDays = Math.max(0, 30 - daysWaiting);
+  const progressPercent = Math.min(100, Math.round((daysWaiting / 30) * 100));
+
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col justify-between py-10 px-4 sm:px-6">
       <div className="max-w-xl w-full mx-auto space-y-6">
         {/* Top bar with language switcher */}
-        <div className="flex justify-end">
+        <div className="flex justify-between items-center">
+          <div className="text-xs font-semibold text-text-secondary">
+            {tracking?.businessName || 'MAAT Servicio Técnico'}
+          </div>
           <LanguageToggle variant="pill" />
         </div>
 
@@ -123,10 +171,10 @@ export default function PublicTrackingPage() {
         <div className="text-center space-y-2">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/5 border border-border text-xs text-text-secondary">
             <span className="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
-            {t('tracking.onlineTracking')}
+            {tracking?.folio ? `Folio: ${tracking.folio}` : t('tracking.onlineTracking')}
           </div>
           <h1 className="text-2xl font-heading font-bold text-foreground">
-            {t('tracking.serviceStatus')}
+            Nota de Remisión y Seguimiento
           </h1>
         </div>
 
@@ -179,19 +227,43 @@ export default function PublicTrackingPage() {
         {/* Success Tracking Dashboard */}
         {!loading && tracking && (
           <div className="space-y-6">
-            {/* Main Status Card */}
+            {/* Success toast after signing */}
+            {signSuccessMessage && (
+              <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center justify-between">
+                <span>{signSuccessMessage}</span>
+                <button onClick={() => setSignSuccessMessage(null)} className="text-xs text-emerald-400 hover:text-white">✕</button>
+              </div>
+            )}
+
+            {/* Main Remission Note Header Card */}
             <div className="p-6 sm:p-8 rounded-3xl bg-card border border-border space-y-6 shadow-2xl relative overflow-hidden">
-              {/* Background gradient glow */}
               <div className="absolute top-0 right-0 -mr-20 -mt-20 w-48 h-48 rounded-full bg-primary/10 blur-3xl pointer-events-none"></div>
 
-              {/* Greeting & Device Header */}
+              {/* Customer & Item Title */}
               <div className="space-y-1">
-                <span className="text-xs text-text-secondary">
-                  {t('serviceOrders.colCustomer')}: <strong className="text-foreground font-semibold">{tracking.customerName}</strong>
-                </span>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-text-secondary">
+                    {t('serviceOrders.colCustomer')}: <strong className="text-foreground font-semibold">{tracking.customerName}</strong>
+                  </span>
+                  {tracking.folio && (
+                    <span className="text-xs font-mono font-bold text-primary px-2.5 py-1 rounded-lg bg-primary/10 border border-primary/20">
+                      {tracking.folio}
+                    </span>
+                  )}
+                </div>
                 <h2 className="text-2xl sm:text-3xl font-heading font-bold text-foreground">
-                  {tracking.brand} {tracking.model}
+                  {tracking.itemType ? `${tracking.itemType}: ` : ''}{tracking.brand} {tracking.model}
                 </h2>
+                {tracking.problemDescription && (
+                  <p className="text-xs text-text-secondary pt-1">
+                    <strong className="text-foreground/80">Falla reportada:</strong> {tracking.problemDescription}
+                  </p>
+                )}
+                {tracking.accessories && (
+                  <p className="text-xs text-text-secondary">
+                    <strong className="text-foreground/80">Accesorios entregados:</strong> {tracking.accessories}
+                  </p>
+                )}
               </div>
 
               {/* Status Hero Badge Card */}
@@ -212,8 +284,41 @@ export default function PublicTrackingPage() {
                 );
               })()}
 
-              {/* Progress Steps (if not cancelled) */}
-              {tracking.status !== 'CANCELADO' && (
+              {/* 30-Day Waiting Period Countdown Notice */}
+              {tracking.status === 'LISTO' && (
+                <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-300">
+                      <span>⏳</span>
+                      <span>Plazo de 30 Días para Retiro en Taller</span>
+                    </div>
+                    <span className="font-mono text-amber-200 font-bold">
+                      {remainingDays} días restantes
+                    </span>
+                  </div>
+
+                  {/* Visual Progress Bar */}
+                  <div className="w-full bg-white/5 rounded-full h-2 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-500 ${
+                        daysWaiting >= 30
+                          ? 'bg-rose-500'
+                          : daysWaiting >= 25
+                          ? 'bg-amber-500'
+                          : 'bg-primary'
+                      }`}
+                      style={{ width: `${progressPercent}%` }}
+                    />
+                  </div>
+
+                  <p className="text-text-secondary leading-relaxed">
+                    Tu bien está listo. Cuentas con 30 días naturales de resguardo gratuito a partir de la notificación para liquidar tu saldo y recogerlo. Conforme a las políticas aceptadas, transcurrido este plazo el objeto se considerará en abandono y podrá enajenarse para cubrir costos de mano de obra y refacciones.
+                  </p>
+                </div>
+              )}
+
+              {/* Progress Steps */}
+              {tracking.status !== 'CANCELADO' && tracking.status !== 'ABANDONADO' && (
                 <div className="space-y-2 pt-2">
                   <div className="grid grid-cols-4 gap-2">
                     {stepsList.map((step) => {
@@ -250,35 +355,37 @@ export default function PublicTrackingPage() {
                 </div>
               )}
 
-              {/* Balance Card */}
-              <div className="p-4 rounded-2xl bg-background border border-border/80 flex items-center justify-between">
-                <div>
-                  <span className="text-[11px] text-text-secondary block">
-                    {t('tracking.balanceOnPickup')}
-                  </span>
-                  <div
+              {/* Financial Balance Summary */}
+              <div className="p-4 rounded-2xl bg-background border border-border/80 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {tracking.totalQuoted !== undefined && (
+                  <div>
+                    <span className="text-[11px] text-text-secondary block">Cotización Total</span>
+                    <span className="text-base font-bold font-mono text-foreground">
+                      ${tracking.totalQuoted.toFixed(2)}
+                    </span>
+                  </div>
+                )}
+                {tracking.amountPaid !== undefined && (
+                  <div>
+                    <span className="text-[11px] text-text-secondary block">Anticipo Pagado</span>
+                    <span className="text-base font-bold font-mono text-emerald-400">
+                      ${tracking.amountPaid.toFixed(2)}
+                    </span>
+                  </div>
+                )}
+                <div className="col-span-2 sm:col-span-1 border-t sm:border-t-0 pt-2 sm:pt-0 border-white/5">
+                  <span className="text-[11px] text-text-secondary block">Saldo Pendiente</span>
+                  <span
                     className={`text-xl font-bold font-mono ${
                       tracking.balanceDue > 0 ? 'text-amber-400' : 'text-emerald-400'
                     }`}
                   >
                     ${tracking.balanceDue.toFixed(2)}
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  {tracking.balanceDue > 0 ? (
-                    <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/20">
-                      {t('tracking.pendingBalance')}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
-                      {t('tracking.settledBalance')}
-                    </span>
-                  )}
+                  </span>
                 </div>
               </div>
 
-              {/* Public Timeline of Milestones */}
+              {/* Timeline of Milestones */}
               {tracking.statusHistory && tracking.statusHistory.length > 0 && (
                 <div className="space-y-3 pt-2 border-t border-border/50">
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-text-secondary">
@@ -327,6 +434,76 @@ export default function PublicTrackingPage() {
               </div>
             </div>
 
+            {/* SECCIÓN DE FIRMA DIGITAL DEL CLIENTE */}
+            {!tracking.termsAccepted ? (
+              <div className="p-6 sm:p-8 rounded-3xl bg-card border border-primary/30 space-y-4 shadow-2xl relative">
+                <div className="flex items-center gap-2 text-primary font-bold text-base">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                  </svg>
+                  Firma Requerida para Iniciar el Servicio
+                </div>
+
+                <p className="text-xs text-text-secondary leading-relaxed">
+                  Para formalizar la recepción de tu bien y autorizar los trabajos técnicos, por favor revisa el diagnóstico inicial y dibuja tu firma digital aceptando la Nota de Remisión y las Políticas del Taller (Garantía y Cláusula de 30 días de resguardo).
+                </p>
+
+                <DigitalSignaturePad
+                  customerName={tracking.customerName}
+                  onConfirmSignature={handleConfirmSignature}
+                  onOpenPolicies={() => setIsPoliciesOpen(true)}
+                  isLoading={isSigning}
+                />
+              </div>
+            ) : (
+              <div className="p-6 rounded-3xl bg-card border border-emerald-500/30 space-y-4 shadow-xl">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                    Nota de Remisión Firmada Digitalmente
+                  </div>
+                  <span className="text-[11px] font-mono text-text-secondary">
+                    Versión legal {tracking.termsVersion || '2026.1'}
+                  </span>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-black/30 border border-white/5 flex items-center justify-between gap-4 flex-wrap">
+                  <div className="space-y-1 text-xs">
+                    <div className="text-text-secondary">
+                      Firmado por: <strong className="text-foreground">{tracking.signedByUserName || tracking.customerName}</strong>
+                    </div>
+                    {tracking.signedAt && (
+                      <div className="text-[11px] text-text-secondary">
+                        Fecha: {new Date(tracking.signedAt?.toDate ? tracking.signedAt.toDate() : tracking.signedAt).toLocaleString('es-MX')}
+                      </div>
+                    )}
+                  </div>
+
+                  {tracking.customerSignature && tracking.customerSignature.startsWith('data:image/') && (
+                    <div className="p-2 rounded-xl bg-white/5 border border-white/10">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={tracking.customerSignature}
+                        alt="Firma del cliente"
+                        className="h-10 max-w-[140px] object-contain filter invert"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between text-xs text-text-secondary pt-1">
+                  <span>Garantía de {tracking.warrantyDays || 30} días aplicable tras entrega.</span>
+                  <button
+                    type="button"
+                    onClick={() => setIsPoliciesOpen(true)}
+                    className="text-primary hover:underline font-medium"
+                  >
+                    Ver póliza firmada →
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Privacy & Security Note */}
             <div className="p-4 rounded-2xl bg-white/5 border border-border/50 text-[11px] text-text-secondary leading-relaxed text-center">
               🔒 <strong>{t('tracking.privacyProtected')}</strong>
@@ -334,6 +511,12 @@ export default function PublicTrackingPage() {
           </div>
         )}
       </div>
+
+      {/* Modal de Políticas y Términos Legales */}
+      <TermsAndPoliciesModal
+        isOpen={isPoliciesOpen}
+        onClose={() => setIsPoliciesOpen(false)}
+      />
 
       {/* Public Footer */}
       <footer className="text-center text-xs text-text-secondary/60 py-4">

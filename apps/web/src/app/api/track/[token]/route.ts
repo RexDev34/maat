@@ -96,6 +96,8 @@ export async function GET(
       ? (orderData.deliveredAt.toDate ? orderData.deliveredAt.toDate() : new Date(orderData.deliveredAt))
       : orderData.cancelledAt
       ? (orderData.cancelledAt.toDate ? orderData.cancelledAt.toDate() : new Date(orderData.cancelledAt))
+      : orderData.abandonedAt
+      ? (orderData.abandonedAt.toDate ? orderData.abandonedAt.toDate() : new Date(orderData.abandonedAt))
       : null;
 
     const isValid = isPublicTrackingValid(orderData.status, closedDate, new Date(), 30);
@@ -111,6 +113,24 @@ export async function GET(
     };
 
     const publicTracking = filterPublicTrackingData(typedOrder);
+
+    // Adjuntar nombre del negocio
+    try {
+      if (adminDb) {
+        const bizSnap = await adminDb.collection('businesses').doc(businessId).get();
+        if (bizSnap.exists) {
+          publicTracking.businessName = bizSnap.data()?.name || 'Taller de Servicio';
+        }
+      } else {
+        const bizRef = doc(db, 'businesses', businessId);
+        const bizSnap = await getDoc(bizRef);
+        if (bizSnap.exists()) {
+          publicTracking.businessName = bizSnap.data()?.name || 'Taller de Servicio';
+        }
+      }
+    } catch {
+      // Ignorar fallback
+    }
 
     return NextResponse.json({
       success: true,
