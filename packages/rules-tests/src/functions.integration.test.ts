@@ -20,6 +20,7 @@ let overLimit: typeof import('../../../functions/src/plans/overLimit');
 let maintenance: typeof import('../../../functions/src/plans/maintenance');
 let migration: typeof import('../../../functions/src/plans/migration');
 let plans: typeof import('../../../functions/src/shared/plans');
+let tenantMod: typeof import('../../../functions/src/plans/tenant');
 
 const DAY = 86400000;
 
@@ -54,10 +55,29 @@ beforeAll(() => {
   maintenance = require(path.join(LIB, 'plans/maintenance.js'));
   migration = require(path.join(LIB, 'plans/migration.js'));
   plans = require(path.join(LIB, 'shared/plans/index.js'));
+  tenantMod = require(path.join(LIB, 'plans/tenant.js'));
 });
 
 beforeEach(clear);
 afterAll(clear);
+
+describe('trigger de plan sin bucles', () => {
+  it('un negocio al dia leido de Firestore no genera parche (orden de claves distinto)', async () => {
+    for (const planId of ['free', 'starter', 'pro', 'enterprise']) {
+      await tenant(`loop_${planId}`, planId, { addOns: planId === 'pro' ? { extraUser: 2 } : {} });
+      const ref = db.doc(`businesses/loop_${planId}`);
+      if (planId === 'pro') await ref.set({ effectiveLimits: plans.getEffectiveLimits('pro', { extraUser: 2 }) }, { merge: true });
+      const data = (await ref.get()).data()!;
+      expect(tenantMod.rootPlanPatch(`loop_${planId}`, data)).toEqual({});
+    }
+  });
+
+  it('si cambian los limites si genera parche', async () => {
+    await tenant('loop_x', 'starter', { effectiveLimits: plans.getEffectiveLimits('free') });
+    const data = (await db.doc('businesses/loop_x').get()).data()!;
+    expect(Object.keys(tenantMod.rootPlanPatch('loop_x', data))).toEqual(['effectiveLimits']);
+  });
+});
 
 describe('cuota de IA (aiQueriesPerMonth)', () => {
   it('Free permite 10 consultas y rechaza la 11', async () => {

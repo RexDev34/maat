@@ -2,6 +2,7 @@ import Stripe from 'stripe';
 import { FieldValue, type DocumentData } from 'firebase-admin/firestore';
 import {
   buildPriceCatalog,
+  firstPaymentFailure,
   getEffectiveLimits,
   resolveSubscriptionState,
   type AddOns,
@@ -39,7 +40,8 @@ export function appOrigin(): string {
   const configured = process.env.NEXT_PUBLIC_APP_URL || process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
   try {
     const url = new URL(configured);
-    if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:') throw new Error('https requerido');
+    const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:' && !isLocal) throw new Error('https requerido');
     return url.origin;
   } catch {
     throw new ApiError(503, 'NEXT_PUBLIC_APP_URL no está configurada correctamente.');
@@ -136,8 +138,13 @@ export async function syncTenantFromSubscription(subscriptionId: string, opts: {
     throw new Error(`Precio de plan no mapeado en variables de entorno: ${parsed.unknownPriceIds.join(', ')}`);
   }
 
-  const paymentFailedAt =
-    status === 'past_due' ? opts.paymentFailedAt ?? toDate(tenant.paymentFailedAt) ?? new Date() : null;
+  const paymentFailedAt = firstPaymentFailure({
+    stripeStatus: status,
+    previousStatus: tenant.subscriptionStatus,
+    previousFailedAt: toDate(tenant.paymentFailedAt),
+    eventFailedAt: opts.paymentFailedAt ?? null,
+    now: new Date(),
+  });
   const state = resolveSubscriptionState({
     now: new Date(),
     stripeStatus: status,
@@ -164,7 +171,11 @@ export async function syncTenantFromSubscription(subscriptionId: string, opts: {
       cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
       paymentFailedAt: ts(paymentFailedAt),
       graceEndsAt: ts(state.graceEndsAt),
-      pendingPlanId: idOf(sub.schedule) ? tenant.pendingPlanId ?? null : null,
+      // El cambio programado sigue pendiente solo si aun hay schedule y el plan vigente no es el destino.
+      pendingPlanId:
+        idOf(sub.schedule) && tenant.pendingPlanId && tenant.pendingPlanId !== state.planId
+          ? tenant.pendingPlanId
+          : null,
     },
   });
   return { tenantId, planId: state.planId };

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GRACE_PERIOD_DAYS,
+  firstPaymentFailure,
   TRIAL_DAYS,
   buildPriceCatalog,
   resolveSubscriptionState,
@@ -198,5 +199,22 @@ describe('buildPriceCatalog (price_id -> planId / addOnId desde variables de ent
     expect(cat.planByPrice.price_old2).toEqual({ planId: 'starter', interval: 'annual' });
     expect(cat.planByPrice.price_bad).toBeUndefined();
     expect(cat.priceFor('pro', 'monthly')).toBe('price_pm');
+  });
+});
+
+describe('firstPaymentFailure (gracia desde la primera falla)', () => {
+  const now = new Date('2026-05-10T00:00:00Z');
+  const first = new Date('2026-05-01T00:00:00Z');
+  it('los reintentos de Stripe no reinician la gracia', () => {
+    expect(firstPaymentFailure({ stripeStatus: 'past_due', previousStatus: 'past_due', previousFailedAt: first, eventFailedAt: now, now })).toEqual(first);
+  });
+  it('la primera falla toma la fecha del evento', () => {
+    expect(firstPaymentFailure({ stripeStatus: 'past_due', previousStatus: 'active', previousFailedAt: null, eventFailedAt: first, now })).toEqual(first);
+  });
+  it('al pagar se limpia', () => {
+    expect(firstPaymentFailure({ stripeStatus: 'active', previousStatus: 'past_due', previousFailedAt: first, now })).toBeNull();
+  });
+  it('un ciclo nuevo de fallas (tras pagar) empieza de nuevo', () => {
+    expect(firstPaymentFailure({ stripeStatus: 'past_due', previousStatus: 'active', previousFailedAt: first, eventFailedAt: now, now })).toEqual(now);
   });
 });

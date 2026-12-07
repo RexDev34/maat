@@ -6,16 +6,14 @@ import { reconcileOverLimit } from "./overLimit";
 import {
   MIRRORED_PLAN_FIELDS,
   computeLimits,
+  rootPlanPatch,
+  sameValue,
   isRootBusiness,
   planIdOf,
   tenantIdOf,
   usageRef,
   type DocData,
 } from "./tenant";
-
-function sameJson(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-}
 
 function limitsChanged(before: Entitlements | undefined, after: Entitlements): boolean {
   if (!before) return true;
@@ -52,13 +50,7 @@ export const onBusinessPlanWritten = onDocumentWritten(
 
     const planId = planIdOf(after);
     const limits = computeLimits(after);
-    const rootPatch: DocData = {};
-    if (after.tenantId !== bid) rootPatch.tenantId = bid;
-    if (after.isMainBranch !== true) rootPatch.isMainBranch = true;
-    if (after.planId !== planId) rootPatch.planId = planId;
-    if (after.plan !== planId.toUpperCase()) rootPatch.plan = planId.toUpperCase();
-    if (!after.subscriptionStatus) rootPatch.subscriptionStatus = "free";
-    if (!sameJson(after.effectiveLimits, limits)) rootPatch.effectiveLimits = limits;
+    const rootPatch = rootPlanPatch(bid, after);
 
     if (Object.keys(rootPatch).length) {
       // Este set vuelve a disparar el trigger; la segunda pasada ya no tiene cambios.
@@ -74,7 +66,7 @@ export const onBusinessPlanWritten = onDocumentWritten(
       );
     }
 
-    const mirrorChanged = MIRRORED_PLAN_FIELDS.some((f) => !sameJson(before?.[f], after[f]));
+    const mirrorChanged = MIRRORED_PLAN_FIELDS.some((f) => !sameValue(before?.[f], after[f]));
     if (mirrorChanged) {
       const branches = await db.collection("businesses").where("tenantId", "==", bid).get();
       const writer = db.bulkWriter();

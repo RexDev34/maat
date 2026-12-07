@@ -112,3 +112,41 @@ export async function branchIdsOf(tenantId: string): Promise<string[]> {
   const ids = new Set<string>([tenantId, ...snap.docs.map((d) => d.id)]);
   return [...ids];
 }
+
+/**
+ * Serializacion estable (claves ordenadas). Firestore devuelve los mapas con otro orden de claves
+ * que el objeto escrito; comparar con JSON.stringify directo hace creer que algo cambio y provoca
+ * escrituras -> triggers en bucle.
+ */
+export function stableStringify(value: unknown): string {
+  if (value === undefined) return "null";
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  const v = value as { toMillis?: () => number };
+  if (typeof v.toMillis === "function") return `{"__ts":${v.toMillis()}}`;
+  if (value instanceof Date) return `{"__ts":${value.getTime()}}`;
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`)
+    .join(",")}}`;
+}
+
+export function sameValue(a: unknown, b: unknown): boolean {
+  return stableStringify(a) === stableStringify(b);
+}
+
+/** Lo que hay que corregir en el negocio principal; vacio si ya esta al dia (evita bucles). */
+export function rootPlanPatch(bid: string, after: DocData): DocData {
+  const planId = planIdOf(after);
+  const limits = computeLimits(after);
+  const patch: DocData = {};
+  if (after.tenantId !== bid) patch.tenantId = bid;
+  if (after.isMainBranch !== true) patch.isMainBranch = true;
+  if (after.planId !== planId) patch.planId = planId;
+  if (after.plan !== planId.toUpperCase()) patch.plan = planId.toUpperCase();
+  if (!after.subscriptionStatus) patch.subscriptionStatus = "free";
+  if (!sameValue(after.effectiveLimits, limits)) patch.effectiveLimits = limits;
+  return patch;
+}

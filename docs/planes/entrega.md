@@ -108,3 +108,28 @@ La segunda levanta los emuladores de Firestore y Storage (requiere JDK 21+; en e
 Diseno visual de `/admin/plan`, `UpgradeModal`, `PlanGate`, `UsageMeter`, `TrialBanner`, `WebAccessGate` y el
 modal de prueba al terminar el registro (llama `startProTrial`). En movil, integrar `PlanProvider` cuando exista
 autenticacion en `apps/mobile`. No cambiar la logica: los contratos estan en `@maat/plans` (`PlanStatus`, `PlanView`).
+
+## Prueba E2E con Stripe (sandbox, 2026-12-07)
+
+Entorno: emuladores de Auth/Firestore/Functions/Storage, web con `next start`, `stripe listen` reenviando al webhook,
+Checkout real con tarjeta de prueba y test clocks de Stripe para adelantar el tiempo.
+
+| Escenario | Resultado |
+| --- | --- |
+| Checkout Starter ($149 + IVA = $172.84) | Webhooks 200; plan Starter, limites correctos; 50 productos overLimit liberados |
+| Subir a Pro + 2 usuarios | Inmediato; 12 usuarios; Stripe cobro prorrateo $322.48 (diferencia + complementos + IVA) |
+| Bajar a Starter | Programado con Subscription Schedule; sigue Pro hasta el corte |
+| Corte del periodo (test clock +31 d) | Pasa solo a Starter; 500 de 1,500 productos en solo lectura, nada borrado |
+| Pago fallido | `past_due` con el plan activo; gracia 7 dias desde la primera falla; job diario lo pasa a Free (200 de 300 productos en solo lectura) |
+| Reintentos agotados / cancelacion | Free con `canceled`, datos conservados |
+| Evento repetido (`stripe events resend`) | 200 sin reprocesar |
+
+Errores encontrados y corregidos por la prueba:
+1. `onBusinessPlanWritten` entraba en bucle infinito (comparaba mapas con `JSON.stringify`; Firestore devuelve otro
+   orden de claves). Ahora usa comparacion estable (`rootPlanPatch`) con prueba de regresion.
+2. Cada reintento de cobro reiniciaba la fecha de la primera falla y alargaba la gracia; ahora `firstPaymentFailure`.
+3. `pendingPlanId` no se limpiaba al aplicarse el cambio programado.
+4. `appOrigin` rechazaba `http://localhost` con `next start`.
+
+Datos de prueba que quedaron en el sandbox: clientes y suscripciones de `dueno2..5@prueba.test` y 3 test clocks
+"MAAT E2E ...". Se pueden borrar desde el Dashboard (Billing > Test clocks) cuando quieras.

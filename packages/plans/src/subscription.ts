@@ -130,6 +130,22 @@ export interface SubscriptionState {
   graceEndsAt: Date | null;
 }
 
+/**
+ * Fecha de la PRIMERA falla de cobro del ciclo. Stripe reintenta el cobro varias veces (semanas);
+ * cada reintento no debe reiniciar la gracia de 7 dias.
+ */
+export function firstPaymentFailure(input: {
+  stripeStatus: StripeSubscriptionStatus | null | undefined;
+  previousStatus: string | null | undefined;
+  previousFailedAt: Date | null | undefined;
+  eventFailedAt?: Date | null;
+  now: Date;
+}): Date | null {
+  if (input.stripeStatus !== 'past_due') return null;
+  if (input.previousStatus === 'past_due' && input.previousFailedAt) return input.previousFailedAt;
+  return input.eventFailedAt ?? input.now;
+}
+
 export function resolveSubscriptionState(input: SubscriptionStateInput): SubscriptionState {
   const plan = input.planId ?? 'free';
   switch (input.stripeStatus) {
