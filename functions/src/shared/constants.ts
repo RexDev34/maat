@@ -2,8 +2,10 @@ import { CustomerToolName, SupportedGeminiModel } from "./types";
 
 export const CALLABLE_OPTIONS = {
   region: "us-central1",
+  minInstances: 0,
   maxInstances: 10,
-  timeoutSeconds: 30,
+  concurrency: 40,
+  timeoutSeconds: 60,
   memory: "256MiB" as const,
   enforceAppCheck: process.env.ENFORCE_APP_CHECK === "true",
 };
@@ -37,4 +39,7 @@ export const CHAT_LIMITS = {
   MAX_AI_COMMITS_PER_WINDOW: 15,
   MAX_TOOL_CALLS_PER_WINDOW: 30,
   MAX_COPILOT_CALLS_PER_WINDOW: 20,
+  MAX_IMAGES_PER_MESSAGE: 2,
+  MAX_IMAGES_PER_DAY: 10,
+  MAX_COMPRESSED_IMAGE_BYTES: 450 * 1024,
 } as const;

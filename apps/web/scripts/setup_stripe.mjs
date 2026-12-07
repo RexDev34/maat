@@ -1,18 +1,20 @@
 import fs from 'fs';
+import path from 'path';
 import Stripe from 'stripe';
 
 async function main() {
   try {
-    // 1. Read keys from .env.local
-    const envContent = fs.readFileSync('c:/dev/projects/maat_app/apps/web/.env.local', 'utf-8');
+    // 1. Read keys from .env.local using relative workspace path
+    const envPath = path.resolve(process.cwd(), '.env.local');
+    const envContent = fs.readFileSync(envPath, 'utf-8');
     
     const secretKeyMatch = envContent.match(/STRIPE_SECRET_KEY="(.*?)"/);
     if (!secretKeyMatch) throw new Error("No se encontró STRIPE_SECRET_KEY en .env.local");
     const secretKey = secretKeyMatch[1];
     
-    const stripe = new Stripe(secretKey, { apiVersion: '2023-10-16' });
+    const stripe = new Stripe(secretKey, { apiVersion: '2026-06-24.dahlia' });
     
-    console.log("Iniciando configuración en Stripe (Live)...");
+    console.log("Iniciando configuración en Stripe...");
 
     // 2. Create Product
     console.log("Creando Producto 'Membresía Pro'...");
@@ -34,34 +36,34 @@ async function main() {
 
     // 4. Create Webhook Endpoint
     console.log("Creando Webhook Endpoint...");
-    // Usamos un dominio placeholder ya que actualmente corre en localhost
+    const webhookUrl = process.env.STRIPE_WEBHOOK_URL || 'https://maat.app/api/webhooks/stripe';
     const webhookEndpoint = await stripe.webhookEndpoints.create({
-      url: 'https://midominio.com/api/webhook/stripe',
+      url: webhookUrl,
       enabled_events: [
         'checkout.session.completed',
+        'checkout.session.async_payment_succeeded',
         'customer.subscription.updated',
-        'customer.subscription.deleted'
+        'customer.subscription.deleted',
+        'invoice.payment_failed'
       ],
     });
     console.log("✅ Webhook creado:", webhookEndpoint.id);
-    console.log("✅ Webhook Secret:", webhookEndpoint.secret);
+    // Never print webhookEndpoint.secret to stdout
 
     // 5. Update .env.local with new values
     let newEnvContent = envContent;
     
-    // Replace Price ID
     newEnvContent = newEnvContent.replace(
       /NEXT_PUBLIC_STRIPE_PRO_PRICE_ID=".*"/, 
       `NEXT_PUBLIC_STRIPE_PRO_PRICE_ID="${price.id}"`
     );
     
-    // Replace Webhook Secret
     newEnvContent = newEnvContent.replace(
       /STRIPE_WEBHOOK_SECRET=".*"/, 
       `STRIPE_WEBHOOK_SECRET="${webhookEndpoint.secret}"`
     );
     
-    fs.writeFileSync('c:/dev/projects/maat_app/apps/web/.env.local', newEnvContent);
+    fs.writeFileSync(envPath, newEnvContent);
     console.log("✅ Archivo .env.local actualizado con éxito.");
     
   } catch (error) {

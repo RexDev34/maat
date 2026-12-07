@@ -1,11 +1,10 @@
 import { onCall } from "firebase-functions/v2/https";
 import { CompatibilityCheckResult, PublicProductSummary } from "../shared/types";
 import { CALLABLE_OPTIONS } from "../shared/constants";
-import { paths } from "../shared/firestore";
 import { requireNonEmptyString } from "../security/validation";
 import {
   fetchActiveKnowledge,
-  sanitizePublicProduct,
+  fetchCachedActiveProducts,
   verifyToolContext,
 } from "./catalogHelpers";
 
@@ -30,8 +29,8 @@ export const checkCompatibility = onCall(
       "checkCompatibility"
     );
 
-    const [productsSnap, knowledgeEntries] = await Promise.all([
-      paths.products(businessId).limit(200).get(),
+    const [products, knowledgeEntries] = await Promise.all([
+      fetchCachedActiveProducts(businessId, currency),
       fetchActiveKnowledge(businessId),
     ]);
 
@@ -42,11 +41,7 @@ export const checkCompatibility = onCall(
     const matchingProducts: PublicProductSummary[] = [];
     let explicitIncompatibleNote: string | null = null;
 
-    for (const docSnap of productsSnap.docs) {
-      const raw = docSnap.data();
-      if (raw.isActive === false) continue;
-
-      const summary = sanitizePublicProduct(raw, docSnap.id, currency);
+    for (const summary of products) {
       const attrEntries = Object.entries(summary.attributes);
       const attrText = attrEntries
         .map(([k, v]) => `${k}: ${v}`)

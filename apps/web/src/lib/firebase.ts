@@ -3,8 +3,7 @@ import { getAuth, connectAuthEmulator } from "firebase/auth";
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   connectFirestoreEmulator,
 } from "firebase/firestore";
 import { getStorage, connectStorageEmulator } from "firebase/storage";
@@ -36,10 +35,10 @@ export const auth = getAuth(app);
 let dbInstance;
 if (typeof window !== "undefined") {
   try {
+    // Use memoryLocalCache to prevent IndexedDB schema/version corruption errors
+    // (e.g. after clearing site data or Next.js HMR reloads across tabs).
     dbInstance = initializeFirestore(app, {
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
+      localCache: memoryLocalCache(),
     });
   } catch {
     dbInstance = getFirestore(app);

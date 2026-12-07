@@ -75,6 +75,7 @@ export default function NewServiceOrderPage() {
   const [deposit, setDeposit] = useState<string>('0');
   const [depositMethod, setDepositMethod] = useState<ServiceOrderPaymentMethod>('CASH');
   const [warrantyDays, setWarrantyDays] = useState<number>(30);
+  const [estimatedDeliveryDate, setEstimatedDeliveryDate] = useState<string>('');
   const [termsAccepted, setTermsAccepted] = useState<boolean>(false);
   const [isTermsModalOpen, setIsTermsModalOpen] = useState<boolean>(false);
 
@@ -245,6 +246,9 @@ export default function NewServiceOrderPage() {
         deposit: numDeposit,
         depositPaymentMethod: numDeposit > 0 ? depositMethod : undefined,
         warrantyDays: warrantyDays || 30,
+        estimatedDeliveryAt: estimatedDeliveryDate
+          ? new Date(`${estimatedDeliveryDate}T18:00:00`)
+          : undefined,
         termsAccepted,
         termsAcceptedAt: termsAccepted ? new Date().toISOString() : undefined,
         termsVersion: CURRENT_LEGAL_VERSION,
@@ -267,7 +271,7 @@ export default function NewServiceOrderPage() {
   };
 
   return (
-    <div className="p-6 md:p-8 max-w-4xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 md:p-8 max-w-4xl mx-auto space-y-6">
       {/* Breadcrumb / Top Bar */}
       <div className="flex items-center gap-2 text-sm text-text-secondary">
         <Link href="/admin/service-orders" className="hover:text-foreground transition">
@@ -733,15 +737,32 @@ export default function NewServiceOrderPage() {
               </div>
             )}
 
+            {/* Fecha estimada de entrega */}
+            <div className="md:col-span-2">
+              <label
+                htmlFor="estimated-delivery-date"
+                className="block text-xs font-medium text-text-secondary mb-1.5"
+              >
+                Fecha estimada de entrega (opcional, aparece en el ticket)
+              </label>
+              <input
+                id="estimated-delivery-date"
+                type="date"
+                value={estimatedDeliveryDate}
+                onChange={(e) => setEstimatedDeliveryDate(e.target.value)}
+                className="w-full sm:w-64 min-h-[42px] bg-background border border-border rounded-xl px-3.5 py-2 text-sm text-foreground focus:outline-none focus:border-primary"
+              />
+            </div>
+
             {/* Resumen de cobro */}
-            <div className="md:col-span-2 p-4 rounded-xl bg-background border border-border/80 flex items-center justify-between">
+            <div className="md:col-span-2 p-4 rounded-xl bg-background border border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <span className="text-xs text-text-secondary">{t('serviceOrders.balanceDueLabel')}</span>
                 <div className="text-lg font-bold font-mono text-primary">
                   ${remainingBalance.toFixed(2)}
                 </div>
               </div>
-              <div className="text-right text-xs text-text-secondary">
+              <div className="sm:text-right text-xs text-text-secondary">
                 {t('serviceOrders.totalQuoted')}: ${numQuoted.toFixed(2)} | {t('serviceOrders.depositPaid')}: ${numDeposit.toFixed(2)}
               </div>
             </div>
@@ -779,17 +800,17 @@ export default function NewServiceOrderPage() {
         </div>
 
         {/* Botón de envío */}
-        <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-3 pt-4 border-t border-border">
           <Link
             href="/admin/service-orders"
-            className="px-5 py-2.5 rounded-xl text-sm font-medium text-text-secondary hover:text-foreground transition"
+            className="w-full sm:w-auto text-center px-5 py-2.5 rounded-xl text-sm font-medium text-text-secondary hover:text-foreground border border-white/10 sm:border-transparent transition"
           >
             {t('common.cancel')}
           </Link>
           <button
             type="submit"
             disabled={submitting || !depositValidation.valid || numQuoted <= 0 || !termsAccepted}
-            className="px-6 py-2.5 rounded-xl text-sm font-medium text-black bg-primary hover:bg-primary/90 transition shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            className="w-full sm:w-auto px-6 py-2.5 rounded-xl text-sm font-medium text-black bg-primary hover:bg-primary/90 transition shadow-lg shadow-primary/20 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
           >
             {submitting ? (
               <>

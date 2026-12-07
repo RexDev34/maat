@@ -5,9 +5,11 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { getProducts, Product, deleteProduct } from '@/lib/inventory';
 import { hasPermission, Role } from '@/lib/rbac';
 import ProductModal from '@/components/inventory/ProductModal';
+import BatchLabelPrintModal from '@/components/inventory/BatchLabelPrintModal';
 import { motion, AnimatePresence } from 'framer-motion';
 import Barcode from 'react-barcode';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
 import { useTranslation } from '@/context/LanguageContext';
 import { useAlertModal } from '@/context/AlertModalContext';
 
@@ -24,15 +26,26 @@ export default function InventoryPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | undefined>(undefined);
   const [viewBarcodeProduct, setViewBarcodeProduct] = useState<Product | null>(null);
+  const [isBatchPrintOpen, setIsBatchPrintOpen] = useState(false);
+
+  const escapeHtml = (value: string) =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
 
   const printBarcode = (sku: string) => {
-    const printWindow = window.open('', '_blank');
+    const printWindow = window.open('', '_blank', 'noopener,noreferrer');
     if (printWindow) {
+      printWindow.opener = null;
       const barcodeHtml = document.getElementById('barcode-container-print')?.innerHTML || '';
+      const safeTitle = escapeHtml(`${t('inventory.barcodeModalTitle')} - ${sku}`);
       printWindow.document.write(`
         <html>
           <head>
-            <title>${t('inventory.barcodeModalTitle')} - ${sku}</title>
+            <title>${safeTitle}</title>
             <style>
               body { display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
               @media print {
@@ -109,17 +122,29 @@ export default function InventoryPage() {
           <h1 className="text-3xl font-heading font-semibold">{t('inventory.title')}</h1>
           <p className="text-text-secondary mt-1">{t('inventory.subtitle')}</p>
         </div>
-        {hasPermission(user?.role as Role, 'MANAGE_INVENTORY') && (
-          <button 
-            onClick={handleCreate}
-            className="bg-primary text-background font-semibold py-2.5 px-5 rounded-xl hover:shadow-[0_0_15px_rgba(32,201,151,0.3)] transition-all flex items-center gap-2"
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 w-full md:w-auto">
+          <button
+            type="button"
+            onClick={() => setIsBatchPrintOpen(true)}
+            className="flex-1 sm:flex-initial bg-white/5 border border-white/10 hover:bg-white/10 text-foreground font-semibold py-2.5 px-4 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm whitespace-nowrap"
           >
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            <svg className="w-4 h-4 text-primary shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
             </svg>
-            {t('inventory.addProduct')}
+            {t('inventory.printBatchLabels')}
           </button>
-        )}
+          {hasPermission(user?.role as Role, 'MANAGE_INVENTORY') && (
+            <button 
+              onClick={handleCreate}
+              className="flex-1 sm:flex-initial bg-primary text-background font-semibold py-2.5 px-5 rounded-xl hover:shadow-[0_0_15px_rgba(32,201,151,0.3)] transition-all flex items-center justify-center gap-2 cursor-pointer text-xs sm:text-sm whitespace-nowrap"
+            >
+              <svg className="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+              </svg>
+              {t('inventory.addProduct')}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Toolbar */}
@@ -133,7 +158,7 @@ export default function InventoryPage() {
             placeholder={t('inventory.searchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-input/50 border border-white/5 rounded-xl pl-10 pr-4 py-2.5 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all"
+            className="w-full bg-input/50 border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all"
           />
         </div>
         <CustomSelect 
@@ -149,7 +174,7 @@ export default function InventoryPage() {
 
       {/* Data Table */}
       <div className="glass-panel rounded-2xl border border-white/5 overflow-hidden">
-        <div className="overflow-x-auto">
+        <ScrollIndicatorArea direction="horizontal" fadeFromClass="from-[#101620]/90">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/5 bg-white/[0.02]">
@@ -252,7 +277,7 @@ export default function InventoryPage() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollIndicatorArea>
       </div>
 
       {/* Product Modal */}
@@ -270,6 +295,13 @@ export default function InventoryPage() {
         )}
       </AnimatePresence>
 
+      <BatchLabelPrintModal
+        isOpen={isBatchPrintOpen}
+        onClose={() => setIsBatchPrintOpen(false)}
+        products={products}
+        businessName={user?.memberships?.find(m => m.businessId === user?.currentBusinessId)?.businessName || 'MAAT'}
+      />
+
       {/* Barcode View Modal */}
       <AnimatePresence>
         {viewBarcodeProduct && (
@@ -279,12 +311,12 @@ export default function InventoryPage() {
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="relative glass-panel border border-white/10 rounded-2xl p-8 flex flex-col items-center w-full max-w-sm"
+              className="relative glass-panel border border-white/10 rounded-2xl p-6 sm:p-8 flex flex-col items-center w-full max-w-sm max-h-[90dvh] overflow-y-auto custom-scrollbar"
             >
               <h3 className="text-lg font-heading font-semibold mb-1 text-center">{viewBarcodeProduct.name}</h3>
               <p className="text-sm text-text-secondary mb-6 text-center">SKU: {viewBarcodeProduct.sku}</p>
               
-              <div className="bg-white p-6 rounded-xl flex items-center justify-center mb-6 w-full" id="barcode-container-print">
+              <div className="bg-white p-4 sm:p-6 rounded-xl flex items-center justify-center mb-6 w-full overflow-x-auto" id="barcode-container-print">
                 <Barcode value={viewBarcodeProduct.sku} width={1.8} height={60} displayValue={true} background="#ffffff" lineColor="#000000" fontSize={14} margin={0} />
               </div>
               

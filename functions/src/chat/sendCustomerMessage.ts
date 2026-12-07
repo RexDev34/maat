@@ -136,6 +136,7 @@ export const sendCustomerMessage = onCall(
             ? "ASSIGNED_ADMIN"
             : "BUSINESS_STAFF",
           targetUserId: access.conversation.assignedAdminId,
+          customerId: access.conversation.customerId,
         }),
       ]);
     }

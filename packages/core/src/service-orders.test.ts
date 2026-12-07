@@ -626,24 +626,37 @@ describe('Service Orders Domain Logic', () => {
       expect(formatServiceItemSummary(undefined)).toBe('Bien / Equipo en servicio');
     });
 
-    it('validates customer digital touch signatures strictly', () => {
+    it('validates customer digital touch signatures strictly and rejects SVG/HTML injection', () => {
       // Missing or empty
       expect(validateCustomerSignature('').valid).toBe(false);
       expect(validateCustomerSignature(null).valid).toBe(false);
       expect(validateCustomerSignature(undefined).valid).toBe(false);
 
-      // Too short / invalid gibberish
+      // Too short or arbitrary non-signature string >= 50 chars
       expect(validateCustomerSignature('short').valid).toBe(false);
+      expect(validateCustomerSignature('a'.repeat(100)).valid).toBe(false);
 
-      // Valid base64 data URI
+      // Raw inline SVG and SVG data URIs MUST be rejected (stored XSS defense)
+      const unsafeSvg =
+        '<svg viewBox="0 0 500 200"><script>alert(1)</script><path d="M 10 80"/></svg>';
+      expect(validateCustomerSignature(unsafeSvg).valid).toBe(false);
+      expect(
+        validateCustomerSignature('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=').valid
+      ).toBe(false);
+
+      // Oversized payloads rejected
+      expect(
+        validateCustomerSignature(`data:image/png;base64,${'A'.repeat(260_000)}`).valid
+      ).toBe(false);
+
+      // Valid base64 raster PNG data URI
       const validPngDataUri =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
       expect(validateCustomerSignature(validPngDataUri).valid).toBe(true);
 
-      // Valid SVG signature
-      const validSvg =
-        '<svg viewBox="0 0 500 200"><path d="M 10 80 Q 95 10 180 80 T 360 80" stroke="black" fill="transparent"/></svg>';
-      expect(validateCustomerSignature(validSvg).valid).toBe(true);
+      // Valid bounded numeric stroke signature
+      const validStroke = 'stroke:10.0,20.5;15.2,24.0;20.0,28.5;25.1,30.0;30.0,32.0';
+      expect(validateCustomerSignature(validStroke).valid).toBe(true);
     });
 
     it('builds internal chat notification content for terms signing on new orders', () => {

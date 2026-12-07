@@ -22,6 +22,30 @@
   "storage": {
     "rules": "storage.rules"
   },
+  "apphosting": {
+    "backendId": "maat-web",
+    "rootDir": "apps/web",
+    "ignore": [
+      "node_modules",
+      ".git",
+      ".codebase-memory",
+      "firebase-debug.log",
+      "firebase-debug.*.log",
+      "apps/web/.env*",
+      "apps/mobile/.env*",
+      "functions/.env*"
+    ]
+  },
+  "hosting": {
+    "site": "maat-business-platform",
+    "redirects": [
+      {
+        "source": "**",
+        "destination": "https://maat-web--maat-business-platform.us-central1.hosted.app",
+        "type": 301
+      }
+    ]
+  },
   "emulators": {
     "auth": {
       "port": 9099

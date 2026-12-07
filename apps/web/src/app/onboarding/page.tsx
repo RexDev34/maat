@@ -1,16 +1,20 @@
 "use client";
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import Image from 'next/image';
-import { useAuth } from '@/components/auth/AuthProvider';
-import { db } from '@/lib/firebase';
+import { updateProfile } from 'firebase/auth';
+import { useAuth, invalidateAuthProfileCache } from '@/components/auth/AuthProvider';
+import { auth, db } from '@/lib/firebase';
 import { doc, setDoc, collection, arrayUnion, updateDoc, getDoc } from 'firebase/firestore';
 import { CustomSelect } from '@/components/ui/CustomSelect';
-import { PhoneInput } from '@/components/ui/PhoneInput';
+import {
+  UserProfileFields,
+  UserProfileFormValues,
+} from '@/components/auth/UserProfileFields';
+import { uploadUserAvatar } from '@/lib/storage-uploads';
 import { useTranslation } from '@/context/LanguageContext';
-import { LanguageToggle } from '@/components/layout/LanguageToggle';
 import { 
   INDUSTRY_OPTIONS, 
   COUNTRY_OPTIONS, 
@@ -21,14 +25,61 @@ import {
 export default function OnboardingPage() {
   const [step, setStep] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
   const [error, setError] = useState('');
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading: authLoading, profileError, retryProfileLoad } = useAuth();
   const { t } = useTranslation();
 
-  // Step 1: Personal Info
-  const [phone, setPhone] = useState('');
-  const [fullName, setFullName] = useState(user?.displayName || '');
+  // Redirect already-onboarded users directly to /admin so they never see duplicate registration
+  useEffect(() => {
+    if (authLoading || profileError) return;
+    if (!user) {
+      router.replace('/login');
+      return;
+    }
+    const alreadyHasBusiness = Boolean(
+      !user.needsOnboarding &&
+        (user.currentBusinessId ||
+          user.businessId ||
+          (Array.isArray(user.memberships) && user.memberships.length > 0))
+    );
+    if (alreadyHasBusiness) {
+      router.replace('/admin');
+    }
+  }, [authLoading, profileError, user, router]);
+
+  // Step 1: Personal Profile Info
+  const initializedUserRef = useRef<string | null>(null);
+  const [uploadedPhotoUrl, setUploadedPhotoUrl] = useState<string>('');
+  const [profile, setProfile] = useState<UserProfileFormValues>({
+    fullName: user?.displayName || '',
+    email: user?.email || '',
+    phone: user?.phone || '',
+    address: user?.address || '',
+    jobTitle: user?.jobTitle || '',
+    photoPreviewUrl: user?.photoURL || '',
+    photoFile: null,
+    photoRemoved: false,
+  });
+
+  useEffect(() => {
+    if (!user || initializedUserRef.current === user.uid) return;
+    initializedUserRef.current = user.uid;
+    setProfile((prev) => ({
+      ...prev,
+      fullName: prev.fullName || user.displayName || '',
+      email: prev.email || user.email || '',
+      phone: prev.phone || user.phone || '',
+      address: prev.address || user.address || '',
+      jobTitle: prev.jobTitle || user.jobTitle || '',
+      photoPreviewUrl: prev.photoPreviewUrl || user.photoURL || '',
+    }));
+  }, [user]);
+
+  const updateProfileValues = (patch: Partial<UserProfileFormValues>) => {
+    setProfile((prev) => ({ ...prev, ...patch }));
+  };
 
   // Step 2: Business Details
   const [businessName, setBusinessName] = useState('');
@@ -39,6 +90,82 @@ export default function OnboardingPage() {
   const [currency, setCurrency] = useState('MXN');
   const [timeZone, setTimeZone] = useState('America/Mexico_City');
   const [taxRate, setTaxRate] = useState('16');
+
+  const resolveAndPersistUserProfile = async (): Promise<string> => {
+    if (!user) throw new Error(t('onboarding.errorSession'));
+
+    let finalPhotoUrl = profile.photoRemoved
+      ? ''
+      : uploadedPhotoUrl || profile.photoPreviewUrl || user.photoURL || '';
+
+    if (profile.photoFile) {
+      finalPhotoUrl = await uploadUserAvatar(user.uid, profile.photoFile);
+      setUploadedPhotoUrl(finalPhotoUrl);
+      setProfile((prev) => ({
+        ...prev,
+        photoFile: null,
+        photoPreviewUrl: finalPhotoUrl,
+        photoRemoved: false,
+      }));
+    }
+
+    if (auth.currentUser) {
+      await updateProfile(auth.currentUser, {
+        displayName: profile.fullName.trim() || auth.currentUser.displayName || '',
+        photoURL: finalPhotoUrl || null,
+      }).catch(() => {});
+    }
+
+    const userRef = doc(db, 'users', user.uid);
+    const userSnap = await getDoc(userRef);
+    const profilePayload = {
+      email: profile.email.trim() || user.email || '',
+      contactEmail: profile.email.trim() || user.email || '',
+      displayName: profile.fullName.trim() || user.displayName || '',
+      phone: profile.phone.trim(),
+      address: profile.address.trim() || null,
+      jobTitle: profile.jobTitle.trim() || null,
+      photoURL: finalPhotoUrl || null,
+      profileCompleted: true,
+      updatedAt: new Date(),
+    };
+
+    if (userSnap.exists()) {
+      await updateDoc(userRef, profilePayload);
+    } else {
+      await setDoc(userRef, {
+        ...profilePayload,
+        memberships: [],
+        createdAt: new Date(),
+      });
+    }
+
+    return finalPhotoUrl;
+  };
+
+  const handleStep1Continue = async () => {
+    setError('');
+    if (!profile.fullName.trim()) {
+      setError(t('onboarding.errorFullNameRequired'));
+      return;
+    }
+    if (!profile.email.trim()) {
+      setError(t('onboarding.errorEmailRequired'));
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      await resolveAndPersistUserProfile();
+      if (user?.uid) invalidateAuthProfileCache(user.uid);
+      setStep(2);
+    } catch (err: any) {
+      console.error('Error saving user profile:', err);
+      setError(err?.message || t('onboarding.errorSavingProfile'));
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const handleNext = () => {
     setError('');
@@ -56,92 +183,160 @@ export default function OnboardingPage() {
     }
     setError('');
     setLoading(true);
-    
+
     try {
+      const finalPhotoUrl = await resolveAndPersistUserProfile();
+      const resolvedDisplayName = profile.fullName.trim() || user.displayName || 'Owner';
+      const resolvedEmail = profile.email.trim() || user.email || '';
+      const now = new Date();
+      const cleanBusinessName = businessName.trim();
+      const parsedTaxRate = parseFloat(taxRate) || 0;
+      const slugBase = cleanBusinessName
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+
       // 1. Create the business document with current user as ownerId
       const businessRef = doc(collection(db, 'businesses'));
       await setDoc(businessRef, {
-        name: businessName.trim(),
+        name: cleanBusinessName,
+        slug: `${slugBase || 'negocio'}-${businessRef.id.slice(0, 5).toLowerCase()}`,
         industry,
         country,
         currency,
         timeZone,
-        taxRate: parseFloat(taxRate) || 0,
-        createdAt: new Date(),
+        taxRate: parsedTaxRate,
+        settings: {
+          taxRate: parsedTaxRate,
+          currency,
+        },
+        isPublic: true,
+        ...(profile.phone.trim() ? { phone: profile.phone.trim() } : {}),
+        ...(profile.address.trim() ? { address: profile.address.trim() } : {}),
+        createdAt: now,
+        updatedAt: now,
         subscriptionStatus: 'active',
-        plan: 'TRIAL',
-        trialStartDate: new Date(),
+        plan: 'FREE',
         ownerId: user.uid,
       });
 
-      // 2. Add the user as OWNER in the employees subcollection
-      const employeeRef = doc(db, `businesses/${businessRef.id}/employees`, user.uid);
-      await setDoc(employeeRef, {
-        email: user.email || '',
-        displayName: fullName.trim() || user.displayName || 'Owner',
-        phone: phone.trim(),
+      // 2. Register user as OWNER in canonical businessMembers
+      await setDoc(doc(db, 'businessMembers', `${businessRef.id}_${user.uid}`), {
+        businessId: businessRef.id,
+        userId: user.uid,
+        email: resolvedEmail,
+        displayName: resolvedDisplayName,
+        phone: profile.phone.trim(),
+        address: profile.address.trim() || null,
+        jobTitle: profile.jobTitle.trim() || null,
+        photoURL: finalPhotoUrl || null,
         role: 'OWNER',
-        joinedAt: new Date(),
-        isActive: true
-      });
-
-      // Also set in members for backward compatibility with existing legacy checks
-      const memberRef = doc(db, `businesses/${businessRef.id}/members`, user.uid);
-      await setDoc(memberRef, {
-        email: user.email || '',
-        displayName: fullName.trim() || user.displayName || 'Owner',
-        role: 'OWNER',
-        joinedAt: new Date(),
+        status: 'active',
+        joinedAt: now,
+        createdAt: now,
+        updatedAt: now,
       });
 
       // 3. Update the global user document
       const userRef = doc(db, 'users', user.uid);
       const userSnap = await getDoc(userRef);
-      
+
       const membershipData = {
         businessId: businessRef.id,
-        businessName: businessName.trim(),
-        role: 'OWNER'
+        businessName: cleanBusinessName,
+        role: 'OWNER',
       };
 
       if (userSnap.exists()) {
         await updateDoc(userRef, {
           memberships: arrayUnion(membershipData),
           currentBusinessId: businessRef.id,
-          displayName: fullName.trim() || user.displayName || '',
-          phone: phone.trim(),
+          displayName: resolvedDisplayName,
+          email: resolvedEmail,
+          contactEmail: resolvedEmail,
+          phone: profile.phone.trim(),
+          address: profile.address.trim() || null,
+          jobTitle: profile.jobTitle.trim() || null,
+          photoURL: finalPhotoUrl || null,
+          profileCompleted: true,
+          updatedAt: now,
         });
       } else {
         await setDoc(userRef, {
-          email: user.email || '',
-          displayName: fullName.trim() || user.displayName || '',
-          phone: phone.trim(),
+          email: resolvedEmail,
+          contactEmail: resolvedEmail,
+          displayName: resolvedDisplayName,
+          phone: profile.phone.trim(),
+          address: profile.address.trim() || null,
+          jobTitle: profile.jobTitle.trim() || null,
+          photoURL: finalPhotoUrl || null,
+          profileCompleted: true,
           memberships: [membershipData],
           currentBusinessId: businessRef.id,
-          createdAt: new Date(),
+          createdAt: now,
+          updatedAt: now,
         });
       }
-      
+
+      invalidateAuthProfileCache(user.uid);
       // Redirect to the administration dashboard
       window.location.href = '/admin';
     } catch (err: any) {
       console.error('Error in handleFinishSetup:', err);
-      let errorMsg = err.message || 'Error configuring your business.';
-      if (errorMsg.includes('permission') || errorMsg.includes('insufficient')) {
-        errorMsg = 'Permission error saving business info. Please retry.';
-      }
-      setError(errorMsg);
+      const rawMsg = String(err?.message || '');
+      const isPermissionErr =
+        err?.code === 'permission-denied' ||
+        rawMsg.toLowerCase().includes('permission') ||
+        rawMsg.toLowerCase().includes('insufficient');
+      setError(
+        isPermissionErr
+          ? t('onboarding.errorPermissionBusiness')
+          : rawMsg || t('onboarding.errorCreatingBusiness')
+      );
       setLoading(false);
     }
   };
 
+  const alreadyHasBusiness = Boolean(
+    user &&
+      !user.needsOnboarding &&
+      (user.currentBusinessId ||
+        user.businessId ||
+        (Array.isArray(user.memberships) && user.memberships.length > 0))
+  );
+
+  if (authLoading || !user || alreadyHasBusiness) {
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center bg-background">
+        <div className="w-8 h-8 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (profileError) {
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center bg-background p-6">
+        <div className="max-w-md w-full bg-card border border-white/10 rounded-2xl p-6 text-center space-y-4">
+          <h2 className="text-lg font-heading font-bold text-foreground">
+            Error al cargar tu cuenta
+          </h2>
+          <p className="text-sm text-text-secondary">{profileError}</p>
+          <button
+            type="button"
+            onClick={retryProfileLoad}
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-primary text-background font-bold text-sm hover:brightness-110 transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            Reintentar
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen w-full flex items-center justify-center bg-background text-foreground font-sans p-4 sm:p-6 md:p-8 relative overflow-y-auto selection:bg-primary/30 py-8 sm:py-12">
-      {/* Top right language toggle */}
-      <div className="absolute top-6 right-6 z-50">
-        <LanguageToggle variant="pill" />
-      </div>
-
       {/* Background ambient glow */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-secondary/5 via-background to-background pointer-events-none"></div>
       
@@ -153,7 +348,7 @@ export default function OnboardingPage() {
       >
         <div className="text-center mb-6 sm:mb-8">
           <div className="w-14 h-14 sm:w-16 sm:h-16 bg-card rounded-2xl flex items-center justify-center mx-auto mb-4 sm:mb-6 shadow-lg border border-white/10">
-             <Image src="/logo-icon.png" alt="MAAT Icon" width={38} height={38} className="object-contain" priority />
+             <Image src="/logo-icon.png" alt="MAAT Icon" width={38} height={38} className="object-contain" style={{ width: 'auto', height: 'auto' }} priority />
           </div>
           <h2 className="text-2xl sm:text-3xl font-heading font-semibold mb-2">{t('onboarding.welcomeTitle')}</h2>
           <p className="text-text-secondary font-light text-xs sm:text-sm">{t('onboarding.welcomeSubtitle')}</p>
@@ -193,40 +388,30 @@ export default function OnboardingPage() {
                   <p className="text-xs text-text-secondary">{t('onboarding.step1Desc')}</p>
                 </div>
 
-                <div>
-                  <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                    {t('onboarding.fullNameLabel')}
-                  </label>
-                  <input 
-                    type="text" 
-                    value={fullName} 
-                    onChange={(e) => setFullName(e.target.value)} 
-                    placeholder={t('onboarding.fullNamePlaceholder')} 
-                    className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-text-secondary/50 focus:border-secondary focus:ring-1 focus:ring-secondary transition-all outline-none" 
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs sm:text-sm font-medium text-text-secondary mb-1.5">
-                    {t('onboarding.phoneLabel')}
-                  </label>
-                  <PhoneInput
-                    value={phone}
-                    onChange={setPhone}
-                    placeholder="55 1234 5678"
-                  />
-                  <p className="text-[11px] sm:text-xs text-text-secondary/70 mt-1.5">
-                    {t('onboarding.phoneHint')}
-                  </p>
-                </div>
+                <UserProfileFields
+                  values={profile}
+                  onChange={updateProfileValues}
+                  disabled={savingProfile}
+                />
 
                 <div className="pt-4">
                   <button 
-                    onClick={handleNext} 
-                    disabled={!fullName.trim()} 
-                    className="w-full bg-primary text-background font-semibold py-3 px-4 rounded-xl hover:opacity-90 transition-all disabled:opacity-40 text-sm sm:text-base shadow-lg shadow-primary/20"
+                    type="button"
+                    onClick={handleStep1Continue} 
+                    disabled={!profile.fullName.trim() || !profile.email.trim() || savingProfile} 
+                    className="w-full min-h-[44px] bg-primary text-background font-semibold py-3 px-4 rounded-xl hover:opacity-90 transition-all disabled:opacity-40 text-sm sm:text-base shadow-lg shadow-primary/20 flex items-center justify-center gap-2 cursor-pointer"
                   >
-                    {t('common.continue')}
+                    {savingProfile ? (
+                      <>
+                        <svg className="animate-spin h-4 w-4 text-background" fill="none" viewBox="0 0 24 24">
+                          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        <span>{t('onboarding.savingProfile')}</span>
+                      </>
+                    ) : (
+                      t('common.continue')
+                    )}
                   </button>
                 </div>
               </motion.div>
@@ -254,7 +439,7 @@ export default function OnboardingPage() {
                     value={businessName} 
                     onChange={(e) => setBusinessName(e.target.value)} 
                     placeholder={t('onboarding.businessNamePlaceholder')} 
-                    className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-text-secondary/50 focus:border-secondary focus:ring-1 focus:ring-secondary transition-all outline-none" 
+                    className="w-full bg-input/50 border border-white/10 rounded-xl px-4 py-3 text-sm text-foreground placeholder:text-text-secondary/50 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all" 
                   />
                 </div>
 
@@ -352,7 +537,7 @@ export default function OnboardingPage() {
                     value={taxRate} 
                     onChange={(e) => setTaxRate(e.target.value)} 
                     placeholder="16" 
-                    className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-3 text-sm text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all outline-none" 
+                    className="w-full bg-input/50 border border-white/10 rounded-xl px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all" 
                   />
                   <p className="text-[11px] text-text-secondary/70 mt-1">
                     {t('onboarding.taxRateHint')}

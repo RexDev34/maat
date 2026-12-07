@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from '@/context/LanguageContext';
+import { ScrollIndicatorArea } from './ScrollIndicatorArea';
 
 export interface CountryItem {
   name: string;
@@ -67,6 +69,8 @@ export function PhoneInput({
   const [selectedCountry, setSelectedCountry] = useState<CountryItem>(initialCountry);
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState('');
+  const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
+  const [openUpward, setOpenUpward] = useState(false);
   
   // Extract number part without the country code prefix
   const rawNumber = useMemo(() => {
@@ -79,7 +83,46 @@ export function PhoneInput({
   }, [value, selectedCountry.code]);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const updateMenuPosition = useCallback(() => {
+    if (!containerRef.current || typeof window === 'undefined') return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const gap = 6;
+    const estimatedMaxHeight = 290;
+    const spaceBelow = vh - rect.bottom - gap - 12;
+    const spaceAbove = rect.top - gap - 12;
+    const shouldOpenUp = spaceBelow < Math.min(220, estimatedMaxHeight) && spaceAbove > spaceBelow;
+
+    const width = Math.min(300, Math.max(rect.width, 260), vw - 24);
+    const left = Math.max(12, Math.min(rect.left, vw - width - 12));
+    const maxHeight = Math.max(
+      160,
+      Math.min(estimatedMaxHeight, shouldOpenUp ? spaceAbove : spaceBelow)
+    );
+
+    setOpenUpward(shouldOpenUp);
+    setMenuStyle(
+      shouldOpenUp
+        ? {
+            position: 'fixed',
+            bottom: vh - rect.top + gap,
+            left,
+            width,
+            maxHeight,
+          }
+        : {
+            position: 'fixed',
+            top: rect.bottom + gap,
+            left,
+            width,
+            maxHeight,
+          }
+    );
+  }, []);
 
   // Sync selectedCountry when external value changes with a country prefix
   useEffect(() => {
@@ -92,27 +135,49 @@ export function PhoneInput({
   }, [value, selectedCountry.code]);
 
   useEffect(() => {
+    if (!isOpen) return;
+
+    updateMenuPosition();
+
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setIsOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setIsOpen(false);
     };
+    const handleScrollOrResize = (e: Event) => {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      updateMenuPosition();
+    };
 
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleScrollOrResize);
+    window.addEventListener('scroll', handleScrollOrResize, true);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleScrollOrResize);
+      window.removeEventListener('scroll', handleScrollOrResize, true);
     };
-  }, []);
+  }, [isOpen, updateMenuPosition]);
 
   useEffect(() => {
     if (isOpen) {
       setSearch('');
-      setTimeout(() => searchInputRef.current?.focus(), 50);
+      const timer = setTimeout(() => {
+        searchInputRef.current?.focus({ preventScroll: true });
+      }, 40);
+      return () => clearTimeout(timer);
     }
   }, [isOpen]);
 
@@ -178,83 +243,97 @@ export function PhoneInput({
         className="w-full min-h-[44px] h-11 bg-input border border-white/10 rounded-r-xl px-3.5 py-2 text-foreground placeholder:text-text-secondary/50 focus:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-all text-sm outline-none"
       />
 
-      {/* Country Code Dropdown */}
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -8, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.98 }}
-            transition={{ duration: 0.15 }}
-            className="absolute right-0 top-full mt-2 w-72 sm:w-80 bg-[#0E131A]/95 backdrop-blur-2xl border border-white/10 rounded-2xl z-50 shadow-[0_12px_45px_rgba(0,0,0,0.75)] p-2 flex flex-col"
-            style={{ maxHeight: '290px' }}
-          >
-            {/* Search Input */}
-            <div className="p-1 mb-1.5 border-b border-white/5 pb-2">
-              <div className="relative">
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={language === 'en' ? 'Search country or code...' : 'Buscar país o lada...'}
-                  className="w-full bg-white/5 border border-white/10 rounded-lg pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-text-secondary/70 focus:outline-none focus:border-primary/80 transition-all"
-                  onClick={(e) => e.stopPropagation()}
-                />
-                <svg className="w-3.5 h-3.5 text-text-secondary absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-text-secondary hover:text-white"
-                  >
-                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+      {/* Country Code Dropdown rendered in Portal so it never shifts or clips inside modals */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {isOpen && (
+              <motion.div
+                ref={menuRef}
+                role="listbox"
+                initial={{ opacity: 0, y: openUpward ? 6 : -6, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: openUpward ? 6 : -6, scale: 0.98 }}
+                transition={{ duration: 0.14 }}
+                style={menuStyle}
+                className="bg-[#0E131A]/95 backdrop-blur-2xl border border-white/10 rounded-2xl z-[9999] shadow-[0_12px_45px_rgba(0,0,0,0.8)] p-2 flex flex-col overflow-hidden"
+              >
+                {/* Search Input */}
+                <div className="p-1 mb-1.5 border-b border-white/5 pb-2 shrink-0">
+                  <div className="relative">
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder={language === 'en' ? 'Search country or code...' : 'Buscar país o lada...'}
+                      className="w-full bg-white/5 border border-white/10 rounded-lg pl-8 pr-7 py-1.5 text-xs text-foreground placeholder:text-text-secondary/70 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all"
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                    <svg className="w-3.5 h-3.5 text-text-secondary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                     </svg>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* List with visible scrollbar */}
-            <div className="overflow-y-auto custom-scrollbar overscroll-contain flex-1 pr-1 space-y-0.5">
-              {filteredCountries.length === 0 ? (
-                <div className="py-4 text-center text-xs text-text-secondary">
-                  {language === 'en' ? 'No country found' : 'No se encontró ningún país'}
+                    {search && (
+                      <button
+                        type="button"
+                        aria-label={language === 'en' ? 'Clear search' : 'Limpiar búsqueda'}
+                        onClick={() => setSearch('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-text-secondary hover:text-white cursor-pointer"
+                      >
+                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              ) : (
-                filteredCountries.map((c) => {
-                  const isSelected = selectedCountry.iso === c.iso;
-                  return (
-                    <button
-                      key={`${c.iso}-${c.code}`}
-                      type="button"
-                      onClick={() => handleCountrySelect(c)}
-                      className={`w-full text-left px-3 py-2 rounded-xl text-sm transition-all flex items-center justify-between group ${
-                        isSelected
-                          ? 'bg-gradient-to-r from-primary/20 to-primary/5 text-white border border-primary/30 shadow-sm'
-                          : 'text-white/70 hover:bg-white/10 hover:text-white border border-transparent'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 truncate pr-2">
-                        <span className="text-lg leading-none shrink-0" role="img" aria-label={c.name}>
-                          {c.flag}
-                        </span>
-                        <span className="text-xs font-medium truncate">{c.name}</span>
-                      </div>
-                      <span className="text-xs font-mono text-primary font-semibold shrink-0">
-                        {c.code}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </motion.div>
+
+                {/* List with subtle semi-transparent scroll indicator */}
+                <ScrollIndicatorArea
+                  direction="vertical"
+                  className="flex-1 min-h-0"
+                  contentClassName="overscroll-contain pr-1 space-y-0.5 max-h-[210px]"
+                  fadeFromClass="from-[#0E131A]/90"
+                >
+                  {filteredCountries.length === 0 ? (
+                    <div className="py-4 text-center text-xs text-text-secondary">
+                      {language === 'en' ? 'No country found' : 'No se encontró ningún país'}
+                    </div>
+                  ) : (
+                    filteredCountries.map((c) => {
+                      const isSelected = selectedCountry.iso === c.iso;
+                      return (
+                        <button
+                          key={`${c.iso}-${c.code}`}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => handleCountrySelect(c)}
+                          className={`w-full text-left px-3 py-2 rounded-xl text-sm transition-all flex items-center justify-between group cursor-pointer ${
+                            isSelected
+                              ? 'bg-gradient-to-r from-primary/20 to-primary/5 text-white border border-primary/30 shadow-sm'
+                              : 'text-white/70 hover:bg-white/10 hover:text-white border border-transparent'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 truncate pr-2">
+                            <span className="text-lg leading-none shrink-0" role="img" aria-label={c.name}>
+                              {c.flag}
+                            </span>
+                            <span className="text-xs font-medium truncate">{c.name}</span>
+                          </div>
+                          <span className="text-xs font-mono text-primary font-semibold shrink-0">
+                            {c.code}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </ScrollIndicatorArea>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </div>
   );
 }

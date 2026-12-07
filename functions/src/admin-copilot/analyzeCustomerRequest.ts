@@ -1,4 +1,5 @@
 import { onCall } from "firebase-functions/v2/https";
+import { AIKnowledgeEntry, PublicProductSummary, PublicServiceSummary } from "../shared/types";
 import { CALLABLE_OPTIONS } from "../shared/constants";
 import { verifyBusinessMember } from "../security/authorization";
 import { enforceRateLimit } from "../security/rateLimits";
@@ -11,6 +12,7 @@ import {
   loadConversationContextForCopilot,
   lookupRelevantCatalogContext,
   persistCopilotExchange,
+  verifyConversationExists,
 } from "./copilotHelpers";
 
 export const analyzeCustomerRequest = onCall(CALLABLE_OPTIONS, async (request) => {
@@ -32,48 +34,67 @@ export const analyzeCustomerRequest = onCall(CALLABLE_OPTIONS, async (request) =
     actorUid: member.uid,
     bucket: "admin_copilot",
   });
-  await enforceAIEntitlementQuota(businessId, "COPILOT_REQUEST");
+  await enforceAIEntitlementQuota(businessId, "COPILOT_REQUEST", member.businessData);
 
-  let lastCustomerMessage = customPrompt;
-  let customerName = "Cliente";
+  const hasClientAnalysis =
+    typeof data.generatedAnalysis === "string" && data.generatedAnalysis.trim().length > 0;
 
-  if (conversationId) {
-    const convCtx = await loadConversationContextForCopilot(businessId, conversationId);
-    lastCustomerMessage = customPrompt || convCtx.lastCustomerMessage;
-    customerName = convCtx.conversation.customerName;
+  let analysisContent = "";
+  let relevantProducts: PublicProductSummary[] = [];
+  let relevantServices: PublicServiceSummary[] = [];
+  let policies: AIKnowledgeEntry[] = [];
+
+  if (hasClientAnalysis) {
+    if (conversationId) {
+      await verifyConversationExists(businessId, conversationId);
+    }
+    analysisContent = data.generatedAnalysis.trim().slice(0, 3500);
+  } else {
+    let lastCustomerMessage = customPrompt;
+    let customerName = "Cliente";
+
+    if (conversationId) {
+      const convCtx = await loadConversationContextForCopilot(businessId, conversationId);
+      lastCustomerMessage = customPrompt || convCtx.lastCustomerMessage;
+      customerName = convCtx.conversation.customerName;
+    }
+
+    const catalogCtx = await lookupRelevantCatalogContext(
+      businessId,
+      lastCustomerMessage,
+      member.businessData
+    );
+    relevantProducts = catalogCtx.relevantProducts;
+    relevantServices = catalogCtx.relevantServices;
+    policies = catalogCtx.policies;
+
+    analysisContent = [
+      `Analisis de solicitud (${customerName}):`,
+      `- Consulta analizada: "${lastCustomerMessage || "Consulta general del negocio"}"`,
+      `- Productos coincidentes en inventario: ${
+        relevantProducts.length > 0
+          ? relevantProducts
+              .map(
+                (p) =>
+                  `${p.name} ($${p.price.toFixed(2)} ${p.currency}, stock: ${p.availableQuantity})`
+              )
+              .join(" | ")
+          : "Ninguno con coincidencia directa"
+      }`,
+      `- Servicios disponibles relacionados: ${
+        relevantServices.length > 0
+          ? relevantServices
+              .map((s) => `${s.name} ($${s.price.toFixed(2)} ${s.currency})`)
+              .join(" | ")
+          : "Sin servicios especificos detectados"
+      }`,
+      `- Siguiente accion recomendada: ${
+        relevantProducts.some((p) => p.inStock)
+          ? "Confirmar al cliente disponibilidad inmediata y precio verificado del catalogo."
+          : "Informar con transparencia sobre existencias actuales y ofrecer alternativa o registro de pedido en mostrador."
+      }`,
+    ].join("\n");
   }
-
-  const catalogCtx = await lookupRelevantCatalogContext(businessId, lastCustomerMessage);
-
-  const analysisContent =
-    typeof data.generatedAnalysis === "string" && data.generatedAnalysis.trim().length > 0
-      ? data.generatedAnalysis.trim().slice(0, 3500)
-      : [
-          `Analisis de solicitud (${customerName}):`,
-          `- Consulta analizada: "${lastCustomerMessage || "Consulta general del negocio"}"`,
-          `- Productos coincidentes en inventario: ${
-            catalogCtx.relevantProducts.length > 0
-              ? catalogCtx.relevantProducts
-                  .map(
-                    (p) =>
-                      `${p.name} ($${p.price.toFixed(2)} ${p.currency}, stock: ${p.availableQuantity})`
-                  )
-                  .join(" | ")
-              : "Ninguno con coincidencia directa"
-          }`,
-          `- Servicios disponibles relacionados: ${
-            catalogCtx.relevantServices.length > 0
-              ? catalogCtx.relevantServices
-                  .map((s) => `${s.name} ($${s.price.toFixed(2)} ${s.currency})`)
-                  .join(" | ")
-              : "Sin servicios especificos detectados"
-          }`,
-          `- Siguiente accion recomendada: ${
-            catalogCtx.relevantProducts.some((p) => p.inStock)
-              ? "Confirmar al cliente disponibilidad inmediata y precio verificado del catalogo."
-              : "Informar con transparencia sobre existencias actuales y ofrecer alternativa o registro de pedido en mostrador."
-          }`,
-        ].join("\n");
 
   const persisted = await persistCopilotExchange({
     businessId,
@@ -98,9 +119,9 @@ export const analyzeCustomerRequest = onCall(CALLABLE_OPTIONS, async (request) =
 
   return {
     analysis: analysisContent,
-    relevantProducts: catalogCtx.relevantProducts,
-    relevantServices: catalogCtx.relevantServices,
-    policies: catalogCtx.policies,
+    relevantProducts,
+    relevantServices,
+    policies,
     session: persisted.session,
     copilotMessage: persisted.copilotMessage,
   };

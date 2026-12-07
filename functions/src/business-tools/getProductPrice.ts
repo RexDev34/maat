@@ -3,6 +3,7 @@ import { CALLABLE_OPTIONS } from "../shared/constants";
 import { paths } from "../shared/firestore";
 import { requireNonEmptyString } from "../security/validation";
 import {
+  fetchCachedActiveProducts,
   sanitizePublicProduct,
   verifyToolContext,
 } from "./catalogHelpers";
@@ -47,29 +48,23 @@ export const getProductPrice = onCall(CALLABLE_OPTIONS, async (request) => {
   }
 
   if (queryText) {
-    const snap = await paths.products(businessId).limit(150).get();
+    const products = await fetchCachedActiveProducts(businessId, currency);
     const lower = queryText.toLowerCase();
-    const matches = snap.docs
-      .filter((d) => {
-        const p = d.data();
-        return (
-          p.isActive !== false &&
-          (String(p.name || "").toLowerCase().includes(lower) ||
-            String(p.sku || "").toLowerCase().includes(lower))
-        );
-      })
+    const matches = products
+      .filter(
+        (s) =>
+          s.name.toLowerCase().includes(lower) ||
+          s.sku.toLowerCase().includes(lower)
+      )
       .slice(0, 5)
-      .map((d) => {
-        const s = sanitizePublicProduct(d.data(), d.id, currency);
-        return {
-          productId: s.productId,
-          name: s.name,
-          sku: s.sku,
-          price: s.price,
-          currency: s.currency,
-          inStock: s.inStock,
-        };
-      });
+      .map((s) => ({
+        productId: s.productId,
+        name: s.name,
+        sku: s.sku,
+        price: s.price,
+        currency: s.currency,
+        inStock: s.inStock,
+      }));
 
     return {
       found: matches.length > 0,

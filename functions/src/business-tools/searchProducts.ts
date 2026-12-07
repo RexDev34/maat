@@ -1,10 +1,9 @@
 import { onCall } from "firebase-functions/v2/https";
 import { PublicProductSummary } from "../shared/types";
 import { CALLABLE_OPTIONS } from "../shared/constants";
-import { paths } from "../shared/firestore";
 import { requireNonEmptyString } from "../security/validation";
 import {
-  sanitizePublicProduct,
+  fetchCachedActiveProducts,
   verifyToolContext,
 } from "./catalogHelpers";
 
@@ -27,16 +26,12 @@ export const searchProducts = onCall(CALLABLE_OPTIONS, async (request) => {
   const onlyInStock = Boolean(data.onlyInStock);
   const maxResults = Math.min(Math.max(1, Number(data.maxResults) || 10), 20);
 
-  const snap = await paths.products(businessId).limit(200).get();
+  const products = await fetchCachedActiveProducts(businessId, currency);
   const queryTokens = queryText.split(/\s+/).filter(Boolean);
 
   const scored: Array<{ product: PublicProductSummary; score: number }> = [];
 
-  for (const docSnap of snap.docs) {
-    const raw = docSnap.data();
-    if (raw.isActive === false) continue;
-
-    const item = sanitizePublicProduct(raw, docSnap.id, currency);
+  for (const item of products) {
     if (onlyInStock && !item.inStock) continue;
     if (categoryFilter && !item.category.toLowerCase().includes(categoryFilter)) continue;
 

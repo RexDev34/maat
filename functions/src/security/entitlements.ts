@@ -2,7 +2,7 @@ import { AIEntitlementLimits } from "../shared/types";
 import { getCurrentMonthPeriodKey, paths } from "../shared/firestore";
 import { resourceExhaustedError } from "../shared/errors";
 
-export type PlanTier = "FREE" | "TRIAL" | "PRO" | "ENTERPRISE";
+export type PlanTier = "FREE" | "STARTER" | "TRIAL" | "PRO" | "ENTERPRISE";
 
 export const PLAN_AI_LIMITS: Record<PlanTier, AIEntitlementLimits> = {
   FREE: {
@@ -16,6 +16,18 @@ export const PLAN_AI_LIMITS: Record<PlanTier, AIEntitlementLimits> = {
     maxKnowledgeEntries: 10,
     maxToolCallsPerTurn: 3,
     maxContextMessages: 12,
+  },
+  STARTER: {
+    aiChatEnabled: true,
+    adminCopilotEnabled: true,
+    functionCallingAllowed: true,
+    customInstructionsAllowed: false,
+    monthlyAiReplies: 500,
+    monthlyCopilotRequests: 200,
+    maxActiveConversations: 150,
+    maxKnowledgeEntries: 50,
+    maxToolCallsPerTurn: 3,
+    maxContextMessages: 16,
   },
   TRIAL: {
     aiChatEnabled: true,
@@ -55,16 +67,23 @@ export const PLAN_AI_LIMITS: Record<PlanTier, AIEntitlementLimits> = {
   },
 };
 
-export async function resolveBusinessPlanAndLimits(businessId: string): Promise<{
+export async function resolveBusinessPlanAndLimits(
+  businessId: string,
+  preloadedBusinessData?: Record<string, any>
+): Promise<{
   plan: PlanTier;
   limits: AIEntitlementLimits;
 }> {
-  const bizSnap = await paths.business(businessId).get();
-  const data = bizSnap.exists ? bizSnap.data() || {} : {};
+  let data = preloadedBusinessData;
+  if (!data) {
+    const bizSnap = await paths.business(businessId).get();
+    data = bizSnap.exists ? bizSnap.data() || {} : {};
+  }
   const rawPlan = String(data.plan || data.subscriptionStatus || "FREE").toUpperCase();
 
   let plan: PlanTier = "FREE";
-  if (rawPlan === "PRO") plan = "PRO";
+  if (rawPlan === "STARTER") plan = "STARTER";
+  else if (rawPlan === "PRO") plan = "PRO";
   else if (rawPlan === "ENTERPRISE") plan = "ENTERPRISE";
   else if (rawPlan === "TRIAL") plan = "TRIAL";
 
@@ -76,9 +95,13 @@ export async function resolveBusinessPlanAndLimits(businessId: string): Promise<
 
 export async function enforceAIEntitlementQuota(
   businessId: string,
-  operation: "AI_REPLY" | "COPILOT_REQUEST"
+  operation: "AI_REPLY" | "COPILOT_REQUEST",
+  preloadedBusinessData?: Record<string, any>
 ): Promise<{ plan: PlanTier; limits: AIEntitlementLimits }> {
-  const { plan, limits } = await resolveBusinessPlanAndLimits(businessId);
+  const { plan, limits } = await resolveBusinessPlanAndLimits(
+    businessId,
+    preloadedBusinessData
+  );
   const period = getCurrentMonthPeriodKey();
   const usageSnap = await paths.aiUsage(businessId, period).get();
   const usage = usageSnap.exists ? usageSnap.data() || {} : {};

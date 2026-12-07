@@ -11,6 +11,7 @@ import {
 import {
   loadConversationContextForCopilot,
   persistCopilotExchange,
+  verifyConversationExists,
 } from "./copilotHelpers";
 
 export const summarizeConversation = onCall(CALLABLE_OPTIONS, async (request) => {
@@ -25,55 +26,62 @@ export const summarizeConversation = onCall(CALLABLE_OPTIONS, async (request) =>
     actorUid: member.uid,
     bucket: "admin_copilot",
   });
-  await enforceAIEntitlementQuota(businessId, "COPILOT_REQUEST");
+  await enforceAIEntitlementQuota(businessId, "COPILOT_REQUEST", member.businessData);
 
-  const { conversation, messages, lastCustomerMessage } =
-    await loadConversationContextForCopilot(businessId, conversationId);
-
-  const customerCount = messages.filter((m) => m.senderType === "CUSTOMER").length;
-  const aiCount = messages.filter((m) => m.senderType === "AI").length;
-  const adminCount = messages.filter((m) => m.senderType === "ADMIN").length;
-
-  // Use client-supplied Gemini summary if generated via Firebase AI Logic SDK, or synthesize deterministic summary from verified Firestore history
-  const summaryContent =
+  const clientSummary =
     typeof data.generatedSummary === "string" && data.generatedSummary.trim().length > 0
       ? data.generatedSummary.trim().slice(0, 3000)
-      : [
-          `Resumen de conversacion con ${conversation.customerName}:`,
-          `- Estado actual: ${conversation.status.toUpperCase()} | Modo: ${conversation.controlMode} (v${conversation.controlVersion})`,
-          `- Mensajes intercambiados: ${customerCount} del cliente, ${aiCount} de IA, ${adminCount} de administrador.`,
-          conversation.handoffReason
-            ? `- Motivo de escalamiento humano: ${conversation.handoffReason}`
-            : null,
-          lastCustomerMessage
-            ? `- Ultima consulta del cliente: "${lastCustomerMessage.slice(0, 220)}"`
-            : "- Sin mensajes recientes del cliente.",
-        ]
-          .filter(Boolean)
-          .join("\n");
+      : "";
 
-  // Also cache summary on conversation document for quick inbox preview
-  await paths.conversation(businessId, conversationId).update({
-    summary: summaryContent.slice(0, 1000),
-    updatedAt: new Date(),
-  });
+  let summaryContent = clientSummary;
+  if (clientSummary) {
+    // Client already generated summary via Firebase AI Logic; skip loading 25 messages
+    await verifyConversationExists(businessId, conversationId);
+  } else {
+    const { conversation, messages, lastCustomerMessage } =
+      await loadConversationContextForCopilot(businessId, conversationId);
+    const customerCount = messages.filter((m) => m.senderType === "CUSTOMER").length;
+    const aiCount = messages.filter((m) => m.senderType === "AI").length;
+    const adminCount = messages.filter((m) => m.senderType === "ADMIN").length;
 
-  const persisted = await persistCopilotExchange({
-    businessId,
-    adminId: member.uid,
-    adminName: member.name || "Admin",
-    conversationId,
-    sessionId: data.sessionId,
-    actionType: "summary",
-    adminPrompt: "Generar resumen ejecutivo de la conversacion.",
-    copilotContent: summaryContent,
-    model: data.model,
-    toolsUsed: ["summarizeConversationContext"],
-    requestId,
-    promptTokens: data.promptTokens,
-    completionTokens: data.completionTokens,
-    totalTokens: data.totalTokens,
-  });
+    summaryContent = [
+      `Resumen de conversacion con ${conversation.customerName}:`,
+      `- Estado actual: ${conversation.status.toUpperCase()} | Modo: ${conversation.controlMode} (v${conversation.controlVersion})`,
+      `- Mensajes intercambiados: ${customerCount} del cliente, ${aiCount} de IA, ${adminCount} de administrador.`,
+      conversation.handoffReason
+        ? `- Motivo de escalamiento humano: ${conversation.handoffReason}`
+        : null,
+      lastCustomerMessage
+        ? `- Ultima consulta del cliente: "${lastCustomerMessage.slice(0, 220)}"`
+        : "- Sin mensajes recientes del cliente.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  // Persist summary cache on conversation document in parallel with copilot exchange
+  const [, persisted] = await Promise.all([
+    paths.conversation(businessId, conversationId).update({
+      summary: summaryContent.slice(0, 1000),
+      updatedAt: new Date(),
+    }),
+    persistCopilotExchange({
+      businessId,
+      adminId: member.uid,
+      adminName: member.name || "Admin",
+      conversationId,
+      sessionId: data.sessionId,
+      actionType: "summary",
+      adminPrompt: "Generar resumen ejecutivo de la conversacion.",
+      copilotContent: summaryContent,
+      model: data.model,
+      toolsUsed: ["summarizeConversationContext"],
+      requestId,
+      promptTokens: data.promptTokens,
+      completionTokens: data.completionTokens,
+      totalTokens: data.totalTokens,
+    }),
+  ]);
 
   return {
     summary: summaryContent,

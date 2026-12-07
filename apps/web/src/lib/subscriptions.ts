@@ -1,8 +1,15 @@
 import { db } from './firebase';
-import { collection, doc, getDoc, getCountFromServer, updateDoc, serverTimestamp } from 'firebase/firestore';
-import { getCachedData, invalidateCache } from './cache';
+import { collection, getCountFromServer, query, where } from 'firebase/firestore';
+import { getBusinessRawDoc } from './business';
+import { getCachedData, peekCachedData } from './cache';
 
-export type PlanType = 'TRIAL' | 'FREE' | 'PRO' | 'ENTERPRISE';
+export type PlanType = 'TRIAL' | 'FREE' | 'STARTER' | 'PRO' | 'ENTERPRISE';
+
+export const STRIPE_PLAN_PRICES: Record<'STARTER' | 'PRO' | 'ENTERPRISE', string> = {
+  STARTER: process.env.NEXT_PUBLIC_STRIPE_STARTER_PRICE_ID || 'price_1Ugwhh5OwJhTlNBlJJBKetke',
+  PRO: process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE_ID || 'price_1Ugwhj5OwJhTlNBl4EfyJoZN',
+  ENTERPRISE: process.env.NEXT_PUBLIC_STRIPE_ENTERPRISE_PRICE_ID || 'price_1Ugwhm5OwJhTlNBlA8X5sGA1',
+};
 
 export interface PlanLimits {
   businesses: number;
@@ -42,6 +49,24 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
     maxKnowledgeEntries: 10,
     isUnlimited: false,
   },
+  STARTER: {
+    businesses: 1,
+    products: 200,
+    services: 50,
+    customers: 250,
+    suppliers: 50,
+    categories: 30,
+    staff: 2,
+    expenses: 200,
+    aiChatEnabled: true,
+    adminCopilotEnabled: true,
+    customInstructionsAllowed: false,
+    monthlyAiReplies: 500,
+    monthlyCopilotRequests: 200,
+    maxActiveConversations: 150,
+    maxKnowledgeEntries: 50,
+    isUnlimited: false,
+  },
   PRO: {
     businesses: 5,
     products: Infinity,
@@ -49,7 +74,7 @@ export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
     customers: Infinity,
     suppliers: Infinity,
     categories: Infinity,
-    staff: 25,
+    staff: 10,
     expenses: Infinity,
     aiChatEnabled: true,
     adminCopilotEnabled: true,
@@ -104,41 +129,52 @@ export interface SubscriptionInfo {
   trialStartDate?: Date;
 }
 
+function toDateSafe(val: any): Date | null {
+  if (!val) return null;
+  if (val instanceof Date) return val;
+  if (typeof val?.toDate === 'function') return val.toDate();
+  const parsed = new Date(val);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 export const getActivePlan = async (businessId: string): Promise<PlanType> => {
   if (!businessId) return 'FREE';
 
-  return getCachedData(`active_plan_${businessId}`, async () => {
-    try {
-      const businessDoc = await getDoc(doc(db, 'businesses', businessId));
-      if (!businessDoc.exists()) return 'FREE';
+  try {
+    const data = await getBusinessRawDoc(businessId);
+    if (!data) return 'FREE';
 
-      const data = businessDoc.data();
-      let plan = ((data.plan as string)?.toUpperCase() as PlanType) || 'FREE';
+    let plan = ((data.plan as string)?.toUpperCase() as PlanType) || 'FREE';
+    if ((plan as any) === 'FREEMIUM') plan = 'FREE';
 
-      if ((plan as any) === 'FREEMIUM') plan = 'FREE';
-
-      if (plan === 'TRIAL') {
-        const trialStartDate = data.trialStartDate?.toDate() || data.createdAt?.toDate();
-        if (trialStartDate) {
-          const daysPassed =
-            (new Date().getTime() - trialStartDate.getTime()) / (1000 * 3600 * 24);
-          if (daysPassed > 7) {
-            plan = 'FREE';
-          }
-        } else {
+    if (plan === 'TRIAL') {
+      const trialStartDate = toDateSafe(data.trialStartDate) || toDateSafe(data.createdAt);
+      if (trialStartDate) {
+        const daysPassed =
+          (Date.now() - trialStartDate.getTime()) / (1000 * 3600 * 24);
+        if (daysPassed > 7) {
           plan = 'FREE';
         }
+      } else {
+        plan = 'FREE';
       }
-
-      return PLAN_LIMITS[plan] ? plan : 'FREE';
-    } catch (err) {
-      console.error('Error getting active plan', err);
-      return 'FREE';
     }
-  }, 10 * 60 * 1000); // 10 minutes cache
+
+    return PLAN_LIMITS[plan] ? plan : 'FREE';
+  } catch (err) {
+    console.error('Error getting active plan', err);
+    return 'FREE';
+  }
 };
 
 export type ResourceType = 'products' | 'services' | 'customers' | 'staff';
+
+const RESOURCE_CACHE_PREFIX: Record<ResourceType, string> = {
+  products: 'products_',
+  services: 'services_',
+  customers: 'customers_',
+  staff: 'employees_',
+};
 
 export const canCreate = async (
   businessId: string,
@@ -152,10 +188,27 @@ export const canCreate = async (
   }
 
   try {
+    const cachedCollection = peekCachedData<any[]>(
+      `${RESOURCE_CACHE_PREFIX[resourceType]}${businessId}`,
+      10 * 60 * 1000
+    );
+    if (Array.isArray(cachedCollection)) {
+      return cachedCollection.length < limits[resourceType];
+    }
+
     const collectionName = resourceType === 'staff' ? 'employees' : resourceType;
-    const collRef = collection(db, `businesses/${businessId}/${collectionName}`);
-    const snapshot = await getCountFromServer(collRef);
-    const count = snapshot.data().count;
+    const count = await getCachedData(
+      `count_${collectionName}_${businessId}`,
+      async () => {
+        const countQuery =
+          resourceType === 'staff'
+            ? query(collection(db, 'businessMembers'), where('businessId', '==', businessId))
+            : collection(db, `businesses/${businessId}/${collectionName}`);
+        const snapshot = await getCountFromServer(countQuery);
+        return snapshot.data().count;
+      },
+      2 * 60 * 1000
+    );
 
     return count < limits[resourceType];
   } catch (err) {
@@ -174,20 +227,13 @@ export const getPlanEntitlements = async (
   };
 };
 
-export const upgradePlan = async (businessId: string, newPlan: PlanType): Promise<void> => {
-  if (!businessId) throw new Error('Business ID is required');
-
-  const businessRef = doc(db, 'businesses', businessId);
-  const businessDoc = await getDoc(businessRef);
-
-  if (!businessDoc.exists()) {
-    throw new Error('Business not found');
-  }
-
-  await updateDoc(businessRef, {
-    plan: newPlan,
-    updatedAt: serverTimestamp(),
-  });
-
-  invalidateCache(`active_plan_${businessId}`);
+/**
+ * Direct client-side plan mutations are disabled by Firestore Security Rules.
+ * Plan upgrades MUST flow through verified Stripe Checkout (/api/checkout) and
+ * authenticated Stripe Webhooks (/api/webhooks/stripe).
+ */
+export const upgradePlan = async (_businessId: string, _newPlan: PlanType): Promise<void> => {
+  throw new Error(
+    'Direct client-side plan upgrades are not permitted. Complete checkout via /api/checkout.'
+  );
 };

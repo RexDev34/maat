@@ -568,7 +568,7 @@ export function AISettingsPanel({
             <button
               type="submit"
               disabled={savingConfig}
-              className="min-w-[220px] h-11 px-6 rounded-xl bg-primary text-[#0B0E14] font-bold text-sm hover:opacity-95 transition-all disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white flex items-center justify-center text-center shrink-0"
+              className="w-full sm:w-auto sm:min-w-[220px] h-11 px-6 rounded-xl bg-primary text-[#0B0E14] font-bold text-sm hover:opacity-95 transition-all disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white flex items-center justify-center text-center shrink-0 cursor-pointer"
             >
               <span className="truncate">
                 {savingConfig
@@ -668,7 +668,7 @@ export function AISettingsPanel({
               />
             </div>
 
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2">
               {editingKnowledgeId && (
                 <button
                   type="button"
@@ -678,7 +678,7 @@ export function AISettingsPanel({
                     setKContent("");
                     setKTags("");
                   }}
-                  className="min-w-[120px] h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-foreground flex items-center justify-center text-center shrink-0 transition-colors"
+                  className="w-full sm:w-auto sm:min-w-[120px] h-11 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold text-foreground flex items-center justify-center text-center shrink-0 transition-colors cursor-pointer"
                 >
                   <span className="truncate">{t("chat.cancelEditingBtn")}</span>
                 </button>
@@ -688,7 +688,7 @@ export function AISettingsPanel({
                 disabled={
                   savingKnowledge || !kTitle.trim() || !kContent.trim()
                 }
-                className="min-w-[220px] h-11 px-5 rounded-xl bg-primary text-[#0B0E14] font-bold text-xs hover:opacity-95 transition-all disabled:opacity-50 flex items-center justify-center text-center shrink-0"
+                className="w-full sm:w-auto sm:min-w-[220px] h-11 px-5 rounded-xl bg-primary text-[#0B0E14] font-bold text-xs hover:opacity-95 transition-all disabled:opacity-50 flex items-center justify-center text-center shrink-0 cursor-pointer"
               >
                 <span className="truncate">
                   {savingKnowledge

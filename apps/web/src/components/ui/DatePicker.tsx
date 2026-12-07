@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useMemo } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from '@/context/LanguageContext';
 
@@ -38,7 +39,10 @@ export function DatePicker({
   const dayNames = isEn ? DAY_NAMES_EN : DAY_NAMES_ES;
 
   const [isOpen, setIsOpen] = useState(false);
+  const [popoverStyle, setPopoverStyle] = useState<React.CSSProperties>({});
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
   // Parse initial selected date
   const parsedDate = useMemo(() => {
@@ -65,10 +69,38 @@ export function DatePicker({
     }
   }, [parsedDate]);
 
-  // Click outside to close
+  const updatePopoverPosition = useCallback(() => {
+    if (!triggerRef.current || typeof window === 'undefined') return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(300, vw - 24);
+    const estHeight = 330;
+    const gap = 8;
+    const spaceBelow = vh - rect.bottom - gap - 12;
+    const spaceAbove = rect.top - gap - 12;
+    const openUp = spaceBelow < estHeight && spaceAbove > spaceBelow;
+    const left = Math.max(12, Math.min(rect.left, vw - width - 12));
+
+    setPopoverStyle(
+      openUp
+        ? { position: 'fixed', bottom: vh - rect.top + gap, left, width }
+        : { position: 'fixed', top: rect.bottom + gap, left, width }
+    );
+  }, []);
+
+  // Click outside to close + keep portal aligned
   useEffect(() => {
+    if (!isOpen) return;
+    updatePopoverPosition();
+
     const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        (!popoverRef.current || !popoverRef.current.contains(target))
+      ) {
         setIsOpen(false);
       }
     };
@@ -78,11 +110,15 @@ export function DatePicker({
 
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', updatePopoverPosition);
+    window.addEventListener('scroll', updatePopoverPosition, true);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', updatePopoverPosition);
+      window.removeEventListener('scroll', updatePopoverPosition, true);
     };
-  }, []);
+  }, [isOpen, updatePopoverPosition]);
 
   const handlePrevMonth = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -191,10 +227,15 @@ export function DatePicker({
     <div className={`relative ${className}`} ref={containerRef}>
       {/* Trigger Button */}
       <button
+        ref={triggerRef}
         type="button"
         disabled={disabled}
         onClick={() => !disabled && setIsOpen(!isOpen)}
-        className={`w-full bg-input/80 hover:bg-input border border-white/10 hover:border-white/20 rounded-xl px-4 py-3 min-h-[46px] focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all flex items-center justify-between shadow-inner group ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer text-foreground'}`}
+        className={`w-full bg-input/80 hover:bg-input rounded-xl px-4 py-3 min-h-[46px] focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all flex items-center justify-between shadow-inner group ${
+          isOpen
+            ? 'border border-primary ring-2 ring-primary/40 bg-input'
+            : 'border border-white/10 hover:border-primary/40'
+        } ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer text-foreground'}`}
       >
         <div className="flex items-center gap-2.5 truncate">
           <svg className="w-4 h-4 text-primary shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -212,16 +253,19 @@ export function DatePicker({
         </div>
       </button>
 
-      {/* Popover Calendar */}
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -6, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -6, scale: 0.98 }}
-            transition={{ duration: 0.15 }}
-            className="absolute left-0 top-full mt-2 bg-[#0C1017]/95 backdrop-blur-2xl border border-white/15 rounded-2xl z-50 shadow-[0_16px_50px_rgba(0,0,0,0.85)] p-4 w-[300px] flex flex-col select-none"
-          >
+      {/* Popover Calendar rendered via Portal so it never clips inside modals */}
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {isOpen && (
+            <motion.div
+              ref={popoverRef}
+              initial={{ opacity: 0, y: -6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -6, scale: 0.98 }}
+              transition={{ duration: 0.15 }}
+              style={popoverStyle}
+              className="bg-[#0C1017]/98 backdrop-blur-2xl border border-primary/30 rounded-2xl z-[140] shadow-[0_18px_55px_rgba(0,0,0,0.9)] p-4 flex flex-col select-none"
+            >
             {/* Header: Month/Year navigation */}
             <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-3">
               <span className="text-sm font-heading font-bold text-foreground capitalize tracking-wide">
@@ -315,7 +359,9 @@ export function DatePicker({
             </div>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body
+      )}
     </div>
   );
 }

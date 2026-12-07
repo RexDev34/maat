@@ -1,5 +1,5 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { getFirestore, FieldValue, DocumentReference } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import type { ServiceOrder, ServiceOrderStatus } from "./shared/types";
 
@@ -53,18 +53,38 @@ function shouldRetainPdf(params: {
  *   pero conserva el registro de que existió (pdfDeletedAt).
  * - El PDF siempre se puede regenerar bajo demanda.
  */
-export const checkPdfRetention = onSchedule("every 72 hours", async () => {
+export const checkPdfRetention = onSchedule(
+  {
+    schedule: "every 72 hours",
+    region: "us-central1",
+    memory: "256MiB",
+    maxInstances: 1,
+    timeoutSeconds: 120,
+  },
+  async () => {
   const db = getFirestore();
   const bucket = getStorage().bucket();
 
   const ordersSnap = await db
     .collectionGroup("serviceOrders")
     .where("remissionPdfUrl", "!=", null)
+    .select(
+      "status",
+      "balanceDue",
+      "remissionPdfUrl",
+      "pdfDeletedAt",
+      "pdfGeneratedAt",
+      "createdAt",
+      "pdfRetentionExtendReason",
+      "history"
+    )
+    .limit(200)
     .get();
 
   const now = new Date();
   let deletedCount = 0;
   let extendedCount = 0;
+  const pendingUpdates: Array<{ ref: DocumentReference; data: Record<string, any> }> = [];
 
   for (const doc of ordersSnap.docs) {
     const order = doc.data() as ServiceOrder;
@@ -88,7 +108,15 @@ export const checkPdfRetention = onSchedule("every 72 hours", async () => {
 
     if (retentionCheck.shouldDelete) {
       try {
-        const filePath = `businesses/${order.businessId}/serviceOrders/${doc.id}/remission.pdf`;
+        // Strictly derive businessId from the authoritative Firestore document path,
+        // NEVER from the client-writable order.businessId field.
+        const pathBusinessId = doc.ref.parent.parent?.id || "";
+        const safeIdRe = /^[A-Za-z0-9_-]{1,128}$/;
+        if (!safeIdRe.test(pathBusinessId) || !safeIdRe.test(doc.id)) {
+          console.warn(`Skipping PDF deletion due to invalid path identifiers: ${doc.ref.path}`);
+          continue;
+        }
+        const filePath = `businesses/${pathBusinessId}/serviceOrders/${doc.id}/remission.pdf`;
         const file = bucket.file(filePath);
         const [exists] = await file.exists();
         if (exists) {
@@ -105,23 +133,41 @@ export const checkPdfRetention = onSchedule("every 72 hours", async () => {
           timestamp: new Date(),
         });
 
-        await doc.ref.update({
-          remissionPdfUrl: null,
-          pdfDeletedAt: FieldValue.serverTimestamp(),
-          history,
+        pendingUpdates.push({
+          ref: doc.ref,
+          data: {
+            remissionPdfUrl: null,
+            pdfDeletedAt: FieldValue.serverTimestamp(),
+            history,
+          },
         });
 
         deletedCount++;
       } catch (err) {
         console.error(`Error deleting PDF for order ${doc.id}:`, err);
       }
-    } else if (retentionCheck.extendReason) {
-      await doc.ref.update({
-        pdfRetentionExtendedAt: FieldValue.serverTimestamp(),
-        pdfRetentionExtendReason: retentionCheck.extendReason,
+    } else if (
+      retentionCheck.extendReason &&
+      order.pdfRetentionExtendReason !== retentionCheck.extendReason
+    ) {
+      pendingUpdates.push({
+        ref: doc.ref,
+        data: {
+          pdfRetentionExtendedAt: FieldValue.serverTimestamp(),
+          pdfRetentionExtendReason: retentionCheck.extendReason,
+        },
       });
       extendedCount++;
     }
+  }
+
+  for (let i = 0; i < pendingUpdates.length; i += 400) {
+    const batch = db.batch();
+    const slice = pendingUpdates.slice(i, i + 400);
+    for (const item of slice) {
+      batch.update(item.ref, item.data);
+    }
+    await batch.commit();
   }
 
   console.log(`PDF Retention check finished. Deleted: ${deletedCount}, Extended: ${extendedCount}`);

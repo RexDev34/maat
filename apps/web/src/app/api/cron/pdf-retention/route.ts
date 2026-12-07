@@ -1,20 +1,37 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { adminDb } from '@/lib/firebase-admin';
-import { db } from '@/lib/firebase';
-import { collectionGroup, getDocs, doc, updateDoc, serverTimestamp, query, where, limit } from 'firebase/firestore';
 import { shouldRetainPdf } from '@maat/core';
 import { ServiceOrder } from '@maat/types';
+
+function isAuthorizedCronRequest(authHeader: string | null, cronSecret: string | undefined): boolean {
+  if (!cronSecret || !authHeader || !authHeader.startsWith('Bearer ')) {
+    return false;
+  }
+  const provided = authHeader.slice('Bearer '.length);
+  const expectedHash = crypto.createHash('sha256').update(cronSecret).digest();
+  const providedHash = crypto.createHash('sha256').update(provided).digest();
+  return crypto.timingSafeEqual(expectedHash, providedHash);
+}
 
 export async function GET(request: NextRequest) {
   try {
     const authHeader = request.headers.get('authorization');
     const cronSecret = process.env.CRON_SECRET;
 
-    // Fail-closed security: In production or when configured, require exact secret
-    if (process.env.NODE_ENV === 'production' || cronSecret) {
-      if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
-        return NextResponse.json({ error: 'No autorizado: Se requiere secret de cron válido.' }, { status: 401 });
-      }
+    // Unconditional fail-closed authorization with timing-safe comparison
+    if (!isAuthorizedCronRequest(authHeader, cronSecret)) {
+      return NextResponse.json(
+        { error: 'No autorizado: Se requiere secret de cron válido.' },
+        { status: 401 }
+      );
+    }
+
+    if (!adminDb) {
+      return NextResponse.json(
+        { error: 'Servicio de base de datos no disponible.' },
+        { status: 503 }
+      );
     }
 
     const now = new Date();
@@ -22,42 +39,19 @@ export async function GET(request: NextRequest) {
     let deletedCount = 0;
     let extendedCount = 0;
 
-    let docs: any[] = [];
-    let adminDbSuccessful = false;
+    const snap = await adminDb
+      .collectionGroup('serviceOrders')
+      .where('remissionPdfUrl', '!=', null)
+      .limit(100)
+      .get();
 
-    if (adminDb) {
-      try {
-        const snap = await adminDb
-          .collectionGroup('serviceOrders')
-          .where('remissionPdfUrl', '!=', null)
-          .limit(100)
-          .get();
-        docs = snap.docs;
-        adminDbSuccessful = true;
-      } catch (err) {
-        console.warn('Admin SDK collectionGroup error, using fallback:', err);
-      }
-    }
+    const batch = adminDb.batch();
+    let batchWrites = 0;
 
-    if (!adminDbSuccessful) {
-      try {
-        const filteredQuery = query(
-          collectionGroup(db, 'serviceOrders'),
-          where('remissionPdfUrl', '!=', null),
-          limit(100)
-        );
-        const snap = await getDocs(filteredQuery);
-        docs = snap.docs;
-      } catch (clientErr) {
-        console.error('Client SDK collectionGroup error:', clientErr);
-      }
-    }
-
-    for (const d of docs) {
+    for (const d of snap.docs) {
       examinedCount++;
       const order = d.data() as ServiceOrder;
 
-      // Si ya está marcado como eliminado, saltar
       if (order.pdfDeletedAt) continue;
 
       const pdfDate = order.pdfGeneratedAt?.toDate
@@ -85,23 +79,28 @@ export async function GET(request: NextRequest) {
           timestamp: new Date(),
         });
 
-        if (d.ref.update) {
-          await d.ref.update({
-            remissionPdfUrl: null,
-            pdfDeletedAt: new Date(),
-            history,
-          });
-        }
+        batch.update(d.ref, {
+          remissionPdfUrl: null,
+          pdfDeletedAt: new Date(),
+          history,
+        });
+        batchWrites++;
         deletedCount++;
-      } else if (retentionCheck.extendReason) {
-        if (d.ref.update) {
-          await d.ref.update({
-            pdfRetentionExtendedAt: new Date(),
-            pdfRetentionExtendReason: retentionCheck.extendReason,
-          });
-        }
+      } else if (
+        retentionCheck.extendReason &&
+        (order as Record<string, any>).pdfRetentionExtendReason !== retentionCheck.extendReason
+      ) {
+        batch.update(d.ref, {
+          pdfRetentionExtendedAt: new Date(),
+          pdfRetentionExtendReason: retentionCheck.extendReason,
+        });
+        batchWrites++;
         extendedCount++;
       }
+    }
+
+    if (batchWrites > 0) {
+      await batch.commit();
     }
 
     return NextResponse.json({
@@ -111,8 +110,8 @@ export async function GET(request: NextRequest) {
       extended: extendedCount,
       timestamp: now.toISOString(),
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error running PDF retention cron:', error);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Error interno ejecutando tarea de retención.' }, { status: 500 });
   }
 }

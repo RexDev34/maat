@@ -2,8 +2,9 @@ import { onCall } from "firebase-functions/v2/https";
 import { AIKnowledgeEntry, KnowledgeCategory } from "../shared/types";
 import { CALLABLE_OPTIONS } from "../shared/constants";
 import { paths } from "../shared/firestore";
+import { invalidateServerCache } from "../shared/cache";
 import {
-  verifyBusinessMember,
+  verifySuperAdmin,
   writeAuditEvent,
 } from "../security/authorization";
 import { requireNonEmptyString } from "../security/validation";
@@ -29,12 +30,14 @@ export const manageAIKnowledge = onCall(CALLABLE_OPTIONS, async (request) => {
   const businessId = requireNonEmptyString(data.businessId, "businessId", 128);
   const action = requireNonEmptyString(data.action, "action", 32);
 
-  const member = await verifyBusinessMember(request, businessId, ["OWNER", "ADMIN"]);
+  // Only platform SUPER_ADMIN can manage AI Knowledge Base
+  const member = await verifySuperAdmin(request);
   const knowledgeColl = paths.aiKnowledge(businessId);
 
   if (action === "delete") {
     const knowledgeId = requireNonEmptyString(data.knowledgeId, "knowledgeId", 128);
     await knowledgeColl.doc(knowledgeId).delete();
+    invalidateServerCache(`ai_knowledge:${businessId}`);
     await writeAuditEvent({
       businessId,
       actorUid: member.uid,
@@ -90,6 +93,7 @@ export const manageAIKnowledge = onCall(CALLABLE_OPTIONS, async (request) => {
   };
 
   await docRef.set(entry, { merge: true });
+  invalidateServerCache(`ai_knowledge:${businessId}`);
 
   await writeAuditEvent({
     businessId,

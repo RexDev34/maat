@@ -1,5 +1,52 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model (MAAT Web & Maat Mobile)
+// ===============================================================
+//
+// Top-level User & Auth Collections:
+// - users/{userId}: Private user profile (owner-only read/write; blocks client self-escalation to SUPER_ADMIN).
+//   - deviceTokens/{tokenId}: FCM push tokens (owner-only).
+//   - devices/{deviceId}: Registered mobile/web devices (owner-only).
+//     Fields: token/fcmToken (string <=1024), platform (string <=32), deviceName (string <=120), userId (uid).
+//   - notifications/{notificationId}: Personal in-app notifications (owner-only).
+//     Fields: title (string <=300), body/message (string <=2000), type (string <=64), isRead/read (bool).
+// - superAdmins/{uid}: Platform-level SUPER_ADMIN registry (self-read only; Admin SDK / backend managed, client writes denied).
+//   Fields: uid (string), email (string), role ('SUPER_ADMIN'), active (bool), grantedAt/revokedAt (timestamp).
+// - businessMembers/{businessId}_{uid}: Single canonical multi-tenant membership collection (alongside businesses/{bid}.ownerId; doc ID bound to businessId_uid; OWNER changes require business owner).
+// - supportAssignments/{assignmentId}: Support handoff assignments scoped by immutable businessId.
+// - businessTypes/{typeId}: Read-only catalog of business niches (authenticated read).
+// - invites/{inviteId}: Team invitations (Admin/Owner read/create/delete for own business; no OWNER/SUPER_ADMIN invites; redeemed via Cloud Functions).
+// - publicTracking/{token}: Public order tracking index (public get by token, list denied; tenant-scoped member create/update/delete).
+//
+// Top-level Public Discovery Collections (Read-only for clients; written exclusively via Admin SDK):
+// - publicProfiles/{slug}: Single canonical public business discovery & profile projection (full storefront profile, country, nameTokens, businessId).
+// - publicCatalog/{bid}/items/{itemId}: Sanitized public product catalog (no cost/supplier/margin; available bool).
+// - publicCatalog/{bid}/services/{serviceId}: Sanitized public service catalog (priceType, durationMin).
+// - sponsored_campaigns/{campaignId}: Sponsored home banner campaigns.
+//
+// Multi-tenant Core: businesses/{bid}
+//   Protected server-managed/ownership fields (plan, subscriptionStatus, stripeCustomerId, stripeSubscriptionId,
+//   ratingAverage, ratingCount, reviewCount, ownerId) cannot be self-upgraded or tampered with by clients.
+// - metadata/{docId}: Sequential folio counters (monotonic lastFolio).
+// - products/{productId}: Private/internal inventory products with cost/supplier/margin (member-only read; staff writable).
+// - services/{serviceId}: Business services (isPublic readable; member writable).
+// - promotions/{promoId}: Promotional offers (active readable; staff writable).
+// - suppliers/{supplierId}: Private supplier records (staff-only read/write).
+// - reviews/{reviewId}: Public customer reviews (public read; authenticated create with authorUid == auth.uid,
+//   isVerifiedCustomer != true, rating 1..5; Admin/Owner update/delete; staff reply update restricted to ownerReply fields).
+// - sales/{saleId}, customers/{customerId}, inventoryMovements/{movementId},
+//   cashShifts/{shiftId}, notifications/{notificationId}, stats/{period}: Member-scoped operations.
+// - serviceOrders/{orderId}: Member-scoped service orders (businessId == bid required; linkedUserId server-managed; Admin/Owner delete).
+//   - financials/{financialId}: Admin/Owner-only financial records.
+//   - statusHistory/{historyId}, dispatches/{dispatchId}, events/{eventId}: Member read; staff write.
+// - aiConfig/{configId}, aiKnowledge/{knowledgeId}: Business staff & SUPER_ADMIN read; strictly platform SUPER_ADMIN write.
+// - aiInsights/{docId}, aiUsage/{usageId}: Staff-only read; backend-generated insights & usage.
+// - conversations/{conversationId}/messages/{messageId}: Customer + staff chat with strict customer field allowlist & anti-tampering.
+// - adminSessions/{sessionId}/messages/{messageId}: Strictly private staff copilot sessions (owner-bound updates; verified senderId/senderType).
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -7,74 +54,261 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isSuperAdmin() {
+      return isAuthenticated() && (
+        ('superAdmin' in request.auth.token && request.auth.token.superAdmin == true) ||
+        ('role' in request.auth.token && request.auth.token.role is string && request.auth.token.role.upper() == 'SUPER_ADMIN') ||
+        (exists(/databases/$(database)/documents/superAdmins/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/superAdmins/$(request.auth.uid)).data.get('active', true) != false)
+      );
+    }
+
+    function isSuperAdminRoleValue(data) {
+      return 'role' in data &&
+        data.role is string &&
+        data.role.upper() == 'SUPER_ADMIN';
+    }
+
+    function isValidUserCreate(data) {
+      return (!('isSuperAdmin' in data) || data.isSuperAdmin == false) &&
+        !isSuperAdminRoleValue(data);
+    }
+
+    function isValidUserUpdate(newData, oldData) {
+      return (!('isSuperAdmin' in newData) || newData.isSuperAdmin == oldData.get('isSuperAdmin', false)) &&
+        (!isSuperAdminRoleValue(newData) || isSuperAdminRoleValue(oldData));
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUserDevice(data) {
+      return data.keys().size() <= 20 &&
+        isValidOptionalString(data, 'token', 1024) &&
+        isValidOptionalString(data, 'fcmToken', 1024) &&
+        isValidOptionalString(data, 'platform', 32) &&
+        isValidOptionalString(data, 'deviceName', 120) &&
+        (!('userId' in data) || data.userId == null || data.userId == request.auth.uid);
+    }
+
+    function isValidUserNotification(data) {
+      return data.keys().size() <= 25 &&
+        isValidOptionalString(data, 'title', 300) &&
+        isValidOptionalString(data, 'body', 2000) &&
+        isValidOptionalString(data, 'message', 2000) &&
+        isValidOptionalString(data, 'type', 64) &&
+        (!('isRead' in data) || data.isRead is bool) &&
+        (!('read' in data) || data.read is bool);
+    }
+
+    function isValidPromotion(bid, data) {
+      return data.keys().size() <= 30 &&
+        (!('businessId' in data) || data.businessId == bid) &&
+        (!('active' in data) || data.active is bool) &&
+        isValidOptionalString(data, 'title', 200) &&
+        isValidOptionalString(data, 'description', 2000) &&
+        isValidOptionalString(data, 'discountTag', 64) &&
+        isValidOptionalString(data, 'couponCode', 64) &&
+        isValidOptionalString(data, 'terms', 2000) &&
+        isValidOptionalString(data, 'imageUrl', 2048) &&
+        (!('originalPrice' in data) || data.originalPrice == null || (data.originalPrice is number && data.originalPrice >= 0)) &&
+        (!('discountedPrice' in data) || data.discountedPrice == null || (data.discountedPrice is number && data.discountedPrice >= 0));
+    }
+
+    function isValidSupplier(bid, data) {
+      return data.keys().size() <= 35 &&
+        (!('businessId' in data) || data.businessId == bid) &&
+        isValidOptionalString(data, 'name', 200) &&
+        isValidOptionalString(data, 'contactName', 200) &&
+        isValidOptionalString(data, 'phone', 40) &&
+        isValidOptionalString(data, 'email', 254) &&
+        isValidOptionalString(data, 'address', 500) &&
+        isValidOptionalString(data, 'notes', 2000);
+    }
+
+    function isValidServiceOrderSubdoc(data) {
+      return data.keys().size() <= 30 &&
+        isValidOptionalString(data, 'notes', 2000) &&
+        isValidOptionalString(data, 'message', 2000) &&
+        isValidOptionalString(data, 'type', 100) &&
+        isValidOptionalString(data, 'fromStatus', 64) &&
+        isValidOptionalString(data, 'toStatus', 64);
+    }
+
+    function isValidReviewCreate(data) {
+      return data.keys().size() <= 25 &&
+        'authorUid' in data &&
+        data.authorUid is string &&
+        data.authorUid == request.auth.uid &&
+        (!('isVerifiedCustomer' in data) || data.isVerifiedCustomer == false) &&
+        isValidOptionalString(data, 'authorName', 120) &&
+        isValidOptionalString(data, 'comment', 2000) &&
+        isValidOptionalString(data, 'serviceOrProductAcquired', 200) &&
+        isValidOptionalString(data, 'orderId', 128) &&
+        (!('ownerReply' in data) || data.ownerReply == null) &&
+        (!('ownerReplyAt' in data) || data.ownerReplyAt == null) &&
+        (!('ownerReplyBy' in data) || data.ownerReplyBy == null) &&
+        (!('tags' in data) || (data.tags is list && data.tags.size() <= 10));
+    }
+
+    function isValidReviewReplyUpdate(bid) {
+      let affected = request.resource.data.diff(resource.data).affectedKeys();
+      return request.resource.data.businessId == bid &&
+        request.resource.data.businessId == resource.data.businessId &&
+        request.resource.data.rating == resource.data.rating &&
+        affected.hasOnly(['ownerReply', 'ownerReplyAt', 'ownerReplyBy', 'updatedAt']) &&
+        isValidOptionalString(request.resource.data, 'ownerReply', 1000) &&
+        (!('ownerReplyBy' in request.resource.data) ||
+          request.resource.data.ownerReplyBy == null ||
+          request.resource.data.ownerReplyBy == request.auth.uid);
+    }
+
+    function isValidBusinessMember(memberDocId, data) {
+      return data.keys().size() <= 20 &&
+        data.businessId is string &&
+        data.businessId.size() > 0 &&
+        data.businessId.size() <= 128 &&
+        data.userId is string &&
+        data.userId.size() > 0 &&
+        data.userId.size() <= 128 &&
+        memberDocId == data.businessId + '_' + data.userId &&
+        data.role is string &&
+        data.role.size() > 0 &&
+        data.role.size() <= 64 &&
+        data.role.upper() != 'SUPER_ADMIN' &&
+        data.status in ['active', 'inactive', 'revoked'] &&
+        isValidOptionalString(data, 'email', 254) &&
+        isValidOptionalString(data, 'displayName', 120) &&
+        isValidOptionalString(data, 'phone', 40) &&
+        isValidOptionalString(data, 'address', 500) &&
+        isValidOptionalString(data, 'jobTitle', 120) &&
+        isValidOptionalString(data, 'photoURL', 2048);
+    }
+
+    function isValidBusinessCreate(data) {
+      return data.ownerId == request.auth.uid &&
+        (!('plan' in data) || data.plan == 'FREE') &&
+        (!('subscriptionStatus' in data) || data.subscriptionStatus in ['active', 'trialing', 'free']) &&
+        !data.keys().hasAny([
+          'stripeCustomerId',
+          'stripeSubscriptionId',
+          'ratingAverage',
+          'ratingCount',
+          'reviewCount'
+        ]);
+    }
+
+    function isValidBusinessUpdate(newData, oldData) {
+      return !newData.diff(oldData).affectedKeys().hasAny([
+        'ownerId',
+        'plan',
+        'subscriptionStatus',
+        'stripeCustomerId',
+        'stripeSubscriptionId',
+        'ratingAverage',
+        'ratingCount',
+        'reviewCount'
+      ]);
+    }
+
+    function isValidInviteCreate(data) {
+      return data.businessId is string &&
+        data.businessId.size() > 0 &&
+        data.businessId.size() <= 128 &&
+        data.role is string &&
+        data.role.size() > 0 &&
+        data.role.size() <= 64 &&
+        !(data.role in ['OWNER', 'owner', 'SUPER_ADMIN', 'super_admin']) &&
+        !(data.role.upper() in ['OWNER', 'SUPER_ADMIN']);
+    }
+
+    // Zero-read Firebase Auth Custom Claims fast-path for multi-tenant RBAC.
+    // `request.auth.token.tenants` is maintained by backend Cloud Functions (`functions/src/security/customClaims.ts`)
+    // as `{ [businessId]: 'OWNER' | 'ADMIN' | 'MANAGER' | 'CASHIER' | 'STAFF' }` (capped at 15 tenants; never SUPER_ADMIN).
+    function hasTenantClaim(bid) {
+      return isAuthenticated() &&
+        bid is string &&
+        'tenants' in request.auth.token &&
+        request.auth.token.tenants is map &&
+        bid in request.auth.token.tenants &&
+        request.auth.token.tenants[bid] is string &&
+        request.auth.token.tenants[bid].size() > 0;
+    }
+
+    function getTenantClaimRole(bid) {
+      return hasTenantClaim(bid) ? request.auth.token.tenants[bid].upper() : '';
+    }
+
     function topLevelMemberPath(bid, uid) {
       return /databases/$(database)/documents/businessMembers/$(bid + '_' + uid);
     }
 
     function hasActiveTopLevelMembership(bid) {
-      return exists(topLevelMemberPath(bid, request.auth.uid)) &&
-        get(topLevelMemberPath(bid, request.auth.uid)).data.status == 'active';
+      let path = topLevelMemberPath(bid, request.auth.uid);
+      return exists(path) &&
+        get(path).data.status == 'active' &&
+        get(path).data.businessId == bid &&
+        get(path).data.userId == request.auth.uid;
     }
 
-    function hasActiveEmployeeRecord(bid) {
-      return exists(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.get('isActive', true) != false;
-    }
-
-    function hasActiveMemberRecord(bid) {
-      return exists(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.get('status', 'active') == 'active';
+    function getFirestoreRole(bid) {
+      let role = isAuthenticated()
+        ? ((exists(/databases/$(database)/documents/businesses/$(bid)) &&
+            get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
+          ? 'OWNER'
+          : (hasActiveTopLevelMembership(bid)
+            ? get(topLevelMemberPath(bid, request.auth.uid)).data.get('role', '')
+            : ''))
+        : '';
+      return role is string ? role.upper() : '';
     }
 
     function isBusinessOwner(bid) {
       return isAuthenticated() && (
-        (exists(/databases/$(database)/documents/businesses/$(bid)) &&
-         get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid) ||
-        (hasActiveEmployeeRecord(bid) &&
-         get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role in ['OWNER', 'owner']) ||
-        (hasActiveMemberRecord(bid) &&
-         get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role in ['OWNER', 'owner']) ||
-        (hasActiveTopLevelMembership(bid) &&
-         get(topLevelMemberPath(bid, request.auth.uid)).data.role in ['OWNER', 'owner'])
+        getTenantClaimRole(bid) == 'OWNER' ||
+        getFirestoreRole(bid) == 'OWNER'
       );
     }
 
     function isMember(bid) {
       return isAuthenticated() && (
+        getTenantClaimRole(bid) in ['OWNER', 'ADMIN', 'MANAGER', 'CASHIER', 'STAFF'] ||
         (exists(/databases/$(database)/documents/businesses/$(bid)) &&
          get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid) ||
-        hasActiveTopLevelMembership(bid) ||
-        hasActiveEmployeeRecord(bid) ||
-        hasActiveMemberRecord(bid)
+        hasActiveTopLevelMembership(bid)
       );
     }
 
     function getRole(bid) {
-      return (exists(/databases/$(database)/documents/businesses/$(bid)) &&
-              get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
-        ? 'OWNER'
-        : (hasActiveTopLevelMembership(bid)
-          ? get(topLevelMemberPath(bid, request.auth.uid)).data.role
-          : (hasActiveEmployeeRecord(bid)
-            ? get(/databases/$(database)/documents/businesses/$(bid)/employees/$(request.auth.uid)).data.role
-            : (hasActiveMemberRecord(bid)
-              ? get(/databases/$(database)/documents/businesses/$(bid)/members/$(request.auth.uid)).data.role
-              : null)));
+      return hasTenantClaim(bid)
+        ? getTenantClaimRole(bid)
+        : getFirestoreRole(bid);
     }
 
     function isStaff(bid) {
-      return isBusinessOwner(bid) ||
-        getRole(bid) in ['ADMIN', 'MANAGER', 'CASHIER', 'admin', 'manager', 'cashier', 'staff', 'OWNER', 'owner'];
+      return isAuthenticated() &&
+        getRole(bid) in ['OWNER', 'ADMIN', 'MANAGER', 'CASHIER', 'STAFF'];
     }
 
     function isAdminOrOwner(bid) {
-      return isBusinessOwner(bid) ||
-        getRole(bid) in ['OWNER', 'ADMIN', 'owner', 'admin'];
+      return isAuthenticated() && (
+        getTenantClaimRole(bid) in ['OWNER', 'ADMIN'] ||
+        getFirestoreRole(bid) in ['OWNER', 'ADMIN']
+      );
     }
 
     function isManagerOrAbove(bid) {
-      return isBusinessOwner(bid) ||
-        getRole(bid) in ['OWNER', 'ADMIN', 'MANAGER', 'owner', 'admin', 'manager'];
+      return isAuthenticated() && (
+        getTenantClaimRole(bid) in ['OWNER', 'ADMIN', 'MANAGER'] ||
+        getFirestoreRole(bid) in ['OWNER', 'ADMIN', 'MANAGER']
+      );
     }
 
     function isConversationCustomer(bid, conversationId) {
@@ -83,13 +317,33 @@ service cloud.firestore {
         get(/databases/$(database)/documents/businesses/$(bid)/conversations/$(conversationId)).data.customerId == request.auth.uid;
     }
 
-    // Users collection and FCM device tokens
+    // Platform-level SUPER_ADMIN registry (strictly Admin SDK / backend managed)
+    match /superAdmins/{uid} {
+      allow read: if isAuthenticated() && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // Users collection, FCM device tokens, devices, and personal notifications
     match /users/{userId} {
       allow read: if isAuthenticated() && request.auth.uid == userId;
-      allow write: if isAuthenticated() && request.auth.uid == userId;
+      allow create: if isAuthenticated() && request.auth.uid == userId &&
+        isValidUserCreate(request.resource.data);
+      allow update: if isAuthenticated() && request.auth.uid == userId &&
+        isValidUserUpdate(request.resource.data, resource.data);
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
 
       match /deviceTokens/{tokenId} {
         allow read, write, delete: if isAuthenticated() && request.auth.uid == userId;
+      }
+
+      match /devices/{deviceId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidUserDevice(request.resource.data);
+      }
+
+      match /notifications/{notificationId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidUserNotification(request.resource.data);
       }
     }
 
@@ -97,21 +351,44 @@ service cloud.firestore {
     match /businessMembers/{memberDocId} {
       allow read: if isAuthenticated() && (
         resource.data.userId == request.auth.uid ||
-        isMember(resource.data.businessId)
+        (resource.data.businessId is string && isMember(resource.data.businessId))
       );
-      allow create, update: if isAuthenticated() &&
-        request.resource.data.businessId is string &&
-        isAdminOrOwner(request.resource.data.businessId);
+      allow create: if isAuthenticated() &&
+        isValidBusinessMember(memberDocId, request.resource.data) &&
+        isAdminOrOwner(request.resource.data.businessId) &&
+        (request.resource.data.role.upper() != 'OWNER' ||
+          isBusinessOwner(request.resource.data.businessId));
+      allow update: if isAuthenticated() &&
+        resource.data.businessId is string &&
+        resource.data.userId is string &&
+        request.resource.data.businessId == resource.data.businessId &&
+        request.resource.data.userId == resource.data.userId &&
+        isValidBusinessMember(memberDocId, request.resource.data) &&
+        isAdminOrOwner(resource.data.businessId) &&
+        ((!(resource.data.role is string && resource.data.role.upper() == 'OWNER') &&
+          request.resource.data.role.upper() != 'OWNER') ||
+          isBusinessOwner(resource.data.businessId));
       allow delete: if isAuthenticated() &&
-        isAdminOrOwner(resource.data.businessId);
+        resource.data.businessId is string &&
+        isAdminOrOwner(resource.data.businessId) &&
+        (!(resource.data.role is string && resource.data.role.upper() == 'OWNER') ||
+          isBusinessOwner(resource.data.businessId));
     }
 
     // Top-level supportAssignments collection (written via Cloud Functions or authorized managers)
     match /supportAssignments/{assignmentId} {
-      allow read: if isAuthenticated() && isMember(resource.data.businessId);
-      allow create, update: if isAuthenticated() &&
+      allow read: if isAuthenticated() &&
+        resource.data.businessId is string &&
+        isMember(resource.data.businessId);
+      allow create: if isAuthenticated() &&
         request.resource.data.businessId is string &&
+        request.resource.data.businessId.size() > 0 &&
+        request.resource.data.businessId.size() <= 128 &&
         isManagerOrAbove(request.resource.data.businessId);
+      allow update: if isAuthenticated() &&
+        resource.data.businessId is string &&
+        request.resource.data.businessId == resource.data.businessId &&
+        isManagerOrAbove(resource.data.businessId);
       allow delete: if false;
     }
 
@@ -121,35 +398,77 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Marketplace Index (Publicly readable)
-    match /marketplaceIndex/{bid} {
+    // Invites collection (top-level; Admin/Owner scoped read/create/delete, Cloud Function redemption)
+    match /invites/{inviteId} {
+      allow read: if isAuthenticated() &&
+        resource.data.businessId is string &&
+        isAdminOrOwner(resource.data.businessId);
+      allow create: if isAuthenticated() &&
+        isValidInviteCreate(request.resource.data) &&
+        isAdminOrOwner(request.resource.data.businessId);
+      allow update: if false; // Invitation redemption handled securely by server/Cloud Functions
+      allow delete: if isAuthenticated() &&
+        resource.data.businessId is string &&
+        isAdminOrOwner(resource.data.businessId);
+    }
+
+    // Public Order Tracking index (public exact-token get only; no enumeration; tenant-bound writes)
+    match /publicTracking/{token} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isAuthenticated() &&
+        request.resource.data.businessId is string &&
+        request.resource.data.businessId.size() > 0 &&
+        request.resource.data.businessId.size() <= 128 &&
+        isMember(request.resource.data.businessId);
+      allow update: if isAuthenticated() &&
+        resource.data.businessId is string &&
+        request.resource.data.businessId == resource.data.businessId &&
+        isMember(resource.data.businessId);
+      allow delete: if isAuthenticated() &&
+        resource.data.businessId is string &&
+        isMember(resource.data.businessId);
+    }
+
+    // Public Discovery Collections (Top-level; read-only for clients, written via Admin SDK)
+    match /publicProfiles/{slug} {
       allow read: if true;
       allow write: if false;
     }
 
-    // Invites collection (top-level)
-    match /invites/{inviteId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated() &&
-        request.resource.data.businessId is string &&
-        isAdminOrOwner(request.resource.data.businessId);
-      allow update: if false; // Invitation redemption handled securely by server/Cloud Functions
-      allow delete: if isAuthenticated() && isAdminOrOwner(resource.data.businessId);
+    match /publicCatalog/{bid}/{document=**} {
+      allow read: if true;
+      allow write: if false;
     }
 
-    // Public Order Tracking index
-    match /publicTracking/{token} {
+    match /sponsored_campaigns/{campaignId} {
       allow read: if true;
-      allow write: if isAuthenticated() &&
-        request.resource.data.businessId is string &&
-        isMember(request.resource.data.businessId);
+      allow write: if false;
+    }
+
+    // CollectionGroup Discovery Rules (Maat Mobile HomeRepository)
+    match /{path=**}/promotions/{promoId} {
+      allow read: if resource.data.active == true;
+    }
+
+    // Only publicCatalog/{bid}/items uses the `items` subcollection; private business
+    // inventory lives exclusively in businesses/{bid}/products.
+    match /{path=**}/items/{itemId} {
+      allow read: if resource.data.available == true;
+    }
+
+    match /{path=**}/services/{serviceId} {
+      allow read: if resource.data.isPublic == true || resource.data.priceType != null;
     }
 
     // Business Data (Multi-tenant core)
     match /businesses/{bid} {
-      allow create: if isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated() && isValidBusinessCreate(request.resource.data);
       allow read: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isMember(bid));
-      allow update, delete: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isBusinessOwner(bid));
+      allow update: if isAuthenticated() &&
+        (resource.data.ownerId == request.auth.uid || isBusinessOwner(bid)) &&
+        isValidBusinessUpdate(request.resource.data, resource.data);
+      allow delete: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isBusinessOwner(bid));
 
       // Metadata subcollection (folios)
       match /metadata/{docId} {
@@ -163,25 +482,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Employee Subcollection
-      match /employees/{employeeId} {
-        allow read: if isMember(bid);
-        allow write: if isAuthenticated() && (
-          isBusinessOwner(bid) ||
-          (get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
-        );
-      }
-
-      // Member Subcollection
-      match /members/{userId} {
-        allow read: if isMember(bid);
-        allow write: if isAuthenticated() && (
-          isBusinessOwner(bid) ||
-          (get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
-        );
-      }
-
-      // Products Subcollection
+      // Products Subcollection (internal inventory with cost/supplier/margin; public catalog is served from publicCatalog/{bid}/items)
       match /products/{productId} {
         allow read: if isMember(bid);
         allow write: if isStaff(bid);
@@ -195,8 +496,35 @@ service cloud.firestore {
 
       // Services Subcollection
       match /services/{serviceId} {
-        allow read: if isMember(bid);
+        allow read: if isMember(bid) || (resource.data.isPublic == true);
         allow write: if isMember(bid);
+      }
+
+      // Promotions Subcollection
+      match /promotions/{promoId} {
+        allow read: if isMember(bid) || resource.data.active == true;
+        allow create, update: if isStaff(bid) && isValidPromotion(bid, request.resource.data);
+        allow delete: if isStaff(bid);
+      }
+
+      // Suppliers Subcollection (private business vendor/cost data)
+      match /suppliers/{supplierId} {
+        allow read: if isStaff(bid);
+        allow create, update: if isStaff(bid) && isValidSupplier(bid, request.resource.data);
+        allow delete: if isStaff(bid);
+      }
+
+      // Reviews Subcollection
+      match /reviews/{reviewId} {
+        allow read: if true;
+        allow create: if isAuthenticated() &&
+          request.resource.data.businessId == bid &&
+          request.resource.data.rating is number &&
+          request.resource.data.rating >= 1 &&
+          request.resource.data.rating <= 5 &&
+          isValidReviewCreate(request.resource.data);
+        allow update, delete: if isAuthenticated() && isAdminOrOwner(bid);
+        allow update: if isAuthenticated() && isStaff(bid) && isValidReviewReplyUpdate(bid);
       }
 
       // Customers Subcollection
@@ -208,10 +536,34 @@ service cloud.firestore {
       // Service Orders Subcollection
       match /serviceOrders/{orderId} {
         allow read: if isMember(bid);
-        allow write: if isMember(bid);
+        allow create: if isMember(bid) &&
+          request.resource.data.businessId == bid &&
+          (!('linkedUserId' in request.resource.data) || request.resource.data.linkedUserId == null);
+        allow update: if isMember(bid) &&
+          request.resource.data.businessId == bid &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['linkedUserId']);
+        allow delete: if isAdminOrOwner(bid);
 
         match /financials/{financialId} {
           allow read, write: if isAuthenticated() && isAdminOrOwner(bid);
+        }
+
+        match /statusHistory/{historyId} {
+          allow read: if isMember(bid);
+          allow create, update: if isStaff(bid) && isValidServiceOrderSubdoc(request.resource.data);
+          allow delete: if isStaff(bid);
+        }
+
+        match /dispatches/{dispatchId} {
+          allow read: if isMember(bid);
+          allow create, update: if isStaff(bid) && isValidServiceOrderSubdoc(request.resource.data);
+          allow delete: if isStaff(bid);
+        }
+
+        match /events/{eventId} {
+          allow read: if isMember(bid);
+          allow create, update: if isStaff(bid) && isValidServiceOrderSubdoc(request.resource.data);
+          allow delete: if isStaff(bid);
         }
       }
 
@@ -234,22 +586,30 @@ service cloud.firestore {
       }
 
       // AI Configuration: businesses/{businessId}/aiConfig/assistant
-      // Customers can never read or modify AI configuration. Only active staff can read; only Owner/Admin can modify.
+      // Customers can never read or modify AI configuration. Active business staff and SUPER_ADMIN can read; only platform SUPER_ADMIN can modify.
       match /aiConfig/{configId} {
-        allow read: if isStaff(bid);
-        allow write: if isAdminOrOwner(bid) &&
+        allow read: if isSuperAdmin() || isStaff(bid);
+        allow create, update: if isSuperAdmin() &&
           request.resource.data.businessId == bid &&
           request.resource.data.enabled is bool &&
+          request.resource.data.temperature is number &&
           request.resource.data.temperature >= 0 &&
           request.resource.data.temperature <= 1;
+        allow delete: if isSuperAdmin();
       }
 
       // AI Dynamic Knowledge Base: businesses/{businessId}/aiKnowledge/{knowledgeId}
+      // Active business staff and SUPER_ADMIN can read; only platform SUPER_ADMIN can modify.
       match /aiKnowledge/{knowledgeId} {
-        allow read: if isStaff(bid);
-        allow create, update: if isAdminOrOwner(bid) &&
-          request.resource.data.businessId == bid;
-        allow delete: if isAdminOrOwner(bid);
+        allow read: if isSuperAdmin() || isStaff(bid);
+        allow create, update: if isSuperAdmin() &&
+          request.resource.data.businessId == bid &&
+          isValidOptionalString(request.resource.data, 'title', 200) &&
+          isValidOptionalString(request.resource.data, 'content', 5000) &&
+          isValidOptionalString(request.resource.data, 'category', 64) &&
+          (!('isActive' in request.resource.data) || request.resource.data.isActive is bool) &&
+          (!('tags' in request.resource.data) || (request.resource.data.tags is list && request.resource.data.tags.size() <= 20));
+        allow delete: if isSuperAdmin();
       }
 
       // Conversations Subcollection: businesses/{businessId}/conversations/{conversationId}
@@ -274,15 +634,32 @@ service cloud.firestore {
             )
           );
 
-        // Customers must NEVER change controlMode, controlVersion, assignedAdminId, or businessId.
+        // Customers must NEVER change controlMode, controlVersion, assignedAdminId, status, businessId, customerId, typingByAdminAt, typingByAdminName, or arbitrary fields.
         // Sensitive state changes go through Cloud Functions or authorized staff of the business.
         allow update: if isAuthenticated() &&
           request.resource.data.businessId == bid &&
+          request.resource.data.businessId == resource.data.businessId &&
           request.resource.data.customerId == resource.data.customerId &&
           (
             isStaff(bid) ||
             (
               resource.data.customerId == request.auth.uid &&
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'lastMessage',
+                'lastMessageAt',
+                'lastMessageSenderType',
+                'unreadByAdmin',
+                'unreadByCustomer',
+                'updatedAt',
+                'typingByCustomerAt',
+                'typingByCustomerName'
+              ]) &&
+              (!('typingByCustomerAt' in request.resource.data) ||
+                request.resource.data.typingByCustomerAt == null ||
+                (request.resource.data.typingByCustomerAt is number &&
+                  request.resource.data.typingByCustomerAt >= 0) ||
+                request.resource.data.typingByCustomerAt is timestamp) &&
+              isValidOptionalString(request.resource.data, 'typingByCustomerName', 80) &&
               request.resource.data.controlMode == resource.data.controlMode &&
               request.resource.data.controlVersion == resource.data.controlVersion &&
               request.resource.data.assignedAdminId == resource.data.assignedAdminId &&
@@ -322,16 +699,23 @@ service cloud.firestore {
       // Strictly isolated from customers. Only active staff of the business can access.
       match /adminSessions/{sessionId} {
         allow read: if isStaff(bid);
-        allow create, update: if isStaff(bid) &&
+        allow create: if isStaff(bid) &&
           request.resource.data.businessId == bid &&
           request.resource.data.adminId == request.auth.uid;
+        allow update: if isStaff(bid) &&
+          resource.data.businessId == bid &&
+          request.resource.data.businessId == resource.data.businessId &&
+          resource.data.adminId == request.auth.uid &&
+          request.resource.data.adminId == resource.data.adminId;
         allow delete: if isAdminOrOwner(bid);
 
         match /messages/{messageId} {
           allow read: if isStaff(bid);
           allow create: if isStaff(bid) &&
             request.resource.data.businessId == bid &&
-            request.resource.data.sessionId == sessionId;
+            request.resource.data.sessionId == sessionId &&
+            request.resource.data.senderId == request.auth.uid &&
+            request.resource.data.senderType in ['ADMIN', 'SYSTEM'];
           allow update, delete: if false;
         }
       }
@@ -339,6 +723,13 @@ service cloud.firestore {
       // AI Usage & Analytics: businesses/{businessId}/aiUsage/{usageId}
       // Read-only for business staff; written exclusively by backend Cloud Functions / Admin SDK.
       match /aiUsage/{usageId} {
+        allow read: if isStaff(bid);
+        allow write: if false;
+      }
+
+      // AI Business Insights: businesses/{businessId}/aiInsights/{docId}
+      // Read-only for business staff; written exclusively by backend Cloud Functions / Admin SDK.
+      match /aiInsights/{docId} {
         allow read: if isStaff(bid);
         allow write: if false;
       }

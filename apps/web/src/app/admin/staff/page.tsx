@@ -19,7 +19,9 @@ export default function StaffPage() {
   const [isInviteOpen, setIsInviteOpen] = useState(false);
   const router = useRouter();
 
-  const hasStaffPermission = user?.role ? hasPermission(user.role as Role, 'MANAGE_STAFF') : false;
+  const hasStaffPermission = user
+    ? hasPermission(user.role as Role, 'MANAGE_STAFF', Boolean(user.isSuperAdmin))
+    : false;
 
   useEffect(() => {
     if (!user) return;
@@ -127,7 +129,105 @@ export default function StaffPage() {
       </div>
 
       <div className="bg-card glass-panel border border-white/5 rounded-3xl overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Vertical Cards (< md) */}
+        <div className="md:hidden divide-y divide-white/5">
+          {loading ? (
+            <div className="p-8 text-center text-sm text-text-secondary">
+              {t('staff.loadingStaff')}
+            </div>
+          ) : employees.length === 0 ? (
+            <div className="p-8 text-center text-sm text-text-secondary">
+              {t('staff.noStaff')}
+            </div>
+          ) : (
+            employees.map((employee) => (
+              <div key={employee.uid} className="p-4 sm:p-5 space-y-4">
+                {/* Member Header & Status */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-2xl bg-primary/15 border border-primary/25 flex items-center justify-center text-primary font-bold text-base shrink-0">
+                      {employee.displayName.charAt(0).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-semibold text-foreground truncate">{employee.displayName}</p>
+                      <p className="text-xs text-text-secondary truncate">{employee.email}</p>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 text-[11px] rounded-full font-semibold shrink-0 ${
+                      employee.isActive
+                        ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25'
+                        : 'bg-red-500/15 text-red-400 border border-red-500/25'
+                    }`}
+                  >
+                    {employee.isActive ? t('staff.active') : t('staff.suspended')}
+                  </span>
+                </div>
+
+                {/* Stacked Controls: Role, Branch (if multi-branch), Joined Date */}
+                <div className="space-y-3 pt-1">
+                  <div className="space-y-1.5">
+                    <label className="block text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
+                      {t('staff.colRole')}
+                    </label>
+                    <CustomSelect
+                      value={employee.role}
+                      onChange={(val) => handleRoleChange(employee.uid, val as Role)}
+                      disabled={employee.uid === user?.uid || (user?.role !== 'OWNER' && !user?.isSuperAdmin)}
+                      size="sm"
+                      options={[
+                        { value: 'OWNER', label: t('staff.roleOwner') },
+                        { value: 'ADMIN', label: t('staff.roleAdmin') },
+                        { value: 'MANAGER', label: t('staff.roleManager') },
+                        { value: 'CASHIER', label: t('staff.roleCashier') },
+                      ]}
+                      className="w-full"
+                    />
+                  </div>
+
+                  {hasMultipleBranches && (
+                    <div className="space-y-1.5">
+                      <label className="block text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
+                        {t('staff.colBranch')}
+                      </label>
+                      <CustomSelect
+                        value={user?.currentBusinessId || ''}
+                        onChange={(val) => handleBranchTransfer(employee.uid, val)}
+                        disabled={employee.uid === user?.uid}
+                        size="sm"
+                        options={ownerBranches.map((branch) => ({
+                          value: branch.businessId,
+                          label: branch.businessName,
+                        }))}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between pt-2 border-t border-white/5 text-xs text-text-secondary">
+                    <span>{t('staff.colJoined')}</span>
+                    <span className="font-medium text-foreground">
+                      {employee.joinedAt ? new Date(employee.joinedAt).toLocaleDateString(dateLocale) : 'N/A'}
+                    </span>
+                  </div>
+
+                  {employee.uid !== user?.uid && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleStatus(employee.uid, employee.isActive)}
+                      className="w-full min-h-[44px] text-sm font-semibold text-foreground bg-white/5 hover:bg-white/10 border border-white/10 rounded-xl transition-colors cursor-pointer"
+                    >
+                      {employee.isActive ? t('staff.suspendAccess') : t('staff.restoreAccess')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Table (>= md) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/5 bg-white/5">
@@ -170,7 +270,7 @@ export default function StaffPage() {
                       <CustomSelect 
                         value={employee.role}
                         onChange={(val) => handleRoleChange(employee.uid, val as Role)}
-                        disabled={employee.uid === user?.uid || user?.role !== 'OWNER'}
+                        disabled={employee.uid === user?.uid || (user?.role !== 'OWNER' && !user?.isSuperAdmin)}
                         size="sm"
                         options={[
                           { value: 'OWNER', label: t('staff.roleOwner') },
@@ -178,7 +278,7 @@ export default function StaffPage() {
                           { value: 'MANAGER', label: t('staff.roleManager') },
                           { value: 'CASHIER', label: t('staff.roleCashier') },
                         ]}
-                        className="w-32"
+                        className="w-36"
                       />
                     </td>
                     {hasMultipleBranches && (
@@ -207,8 +307,9 @@ export default function StaffPage() {
                     <td className="p-4 text-right">
                       {employee.uid !== user?.uid && (
                         <button 
+                          type="button"
                           onClick={() => handleToggleStatus(employee.uid, employee.isActive)}
-                          className="text-sm font-medium text-text-secondary hover:text-foreground transition-colors px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/5"
+                          className="text-sm font-medium text-text-secondary hover:text-foreground transition-colors px-3 py-1.5 rounded-lg border border-white/10 hover:bg-white/5 cursor-pointer"
                         >
                           {employee.isActive ? t('staff.suspendAccess') : t('staff.restoreAccess')}
                         </button>

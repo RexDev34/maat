@@ -21,7 +21,7 @@ interface InviteModalProps {
 }
 
 export default function InviteModal({ isOpen, onClose, businessId, businessName, createdBy, ownerBranches, userRole }: InviteModalProps) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const { showAlert } = useAlertModal();
   const [role, setRole] = useState<Role>('CASHIER');
   const [selectedBranch, setSelectedBranch] = useState(businessId);
@@ -55,7 +55,17 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
 
   const handleCopy = async () => {
     if (inviteCode) {
-      navigator.clipboard.writeText(`Join my team on MAAT!\nUse invite code: ${inviteCode}\nSign up at: ${window.location.origin}/join`);
+      const inviteUrl = `${window.location.origin}/join`;
+      const targetBusinessName =
+        ownerBranches?.find(b => b.businessId === selectedBranch)?.businessName ||
+        businessName ||
+        'nuestro equipo';
+
+      const copyText = language === 'en'
+        ? `Join our team at ${targetBusinessName}!\n\n1. Open this link to sign in or register with your email:\n${inviteUrl}\n\n2. Enter your confirmation code (single use):\n${inviteCode}`
+        : `¡Únete a nuestro equipo en ${targetBusinessName}!\n\n1. Abre este enlace para iniciar sesión o registrarte con tu correo:\n${inviteUrl}\n\n2. Ingresa tu código de confirmación (un solo uso):\n${inviteCode}`;
+
+      await navigator.clipboard.writeText(copyText);
       await showAlert({
         type: 'success',
         message: t('staff.codeCopied')
@@ -80,15 +90,15 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
             initial={{ scale: 0.95, opacity: 0, y: 20 }}
             animate={{ scale: 1, opacity: 1, y: 0 }}
             exit={{ scale: 0.95, opacity: 0, y: 20 }}
-            className="relative bg-card glass-panel border border-white/10 rounded-3xl p-8 max-w-md w-full shadow-2xl"
+            className="relative bg-card glass-panel border border-white/10 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl max-h-[90dvh] overflow-y-auto custom-scrollbar"
           >
-            <button onClick={onClose} className="absolute top-6 right-6 text-text-secondary hover:text-foreground transition-colors">
+            <button onClick={onClose} className="absolute top-5 right-5 sm:top-6 sm:right-6 text-text-secondary hover:text-foreground transition-colors cursor-pointer">
               <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
 
-            <h2 className="text-2xl font-bold font-heading mb-6">{t('staff.inviteModalTitle')}</h2>
+            <h2 className="text-xl sm:text-2xl font-bold font-heading mb-6 pr-8">{t('staff.inviteModalTitle')}</h2>
 
             {!inviteCode ? (
               <div className="space-y-6">
@@ -146,7 +156,7 @@ export default function InviteModal({ isOpen, onClose, businessId, businessName,
                   <h3 className="text-4xl font-bold text-primary tracking-widest relative z-10">{inviteCode}</h3>
                 </div>
 
-                <div className="flex gap-4">
+                <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
                   <button 
                     onClick={handleCopy}
                     className="flex-1 bg-white/10 text-foreground font-semibold py-3 rounded-xl hover:bg-white/20 transition-all"

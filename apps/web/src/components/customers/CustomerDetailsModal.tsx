@@ -55,25 +55,25 @@ export default function CustomerDetailsModal({ isOpen, onClose, customer }: Cust
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
-        className="relative w-full max-w-4xl bg-card glass-panel border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="relative w-full max-w-4xl bg-card glass-panel border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
       >
-        <div className="p-6 border-b border-white/5 flex items-center justify-between sticky top-0 bg-card/80 backdrop-blur-md z-10">
+        <div className="p-5 sm:p-6 border-b border-white/5 flex items-center justify-between sticky top-0 bg-card/80 backdrop-blur-md z-10 shrink-0">
           <h2 className="text-xl font-semibold text-foreground flex items-center gap-2 truncate min-w-0 pr-4">
             <svg className="w-5 h-5 text-primary shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
             </svg>
             <span className="truncate">{t('customers.detailsTitle')}</span>
           </h2>
-          <button onClick={onClose} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all shrink-0">
+          <button onClick={onClose} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all shrink-0 cursor-pointer">
             <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>
 
-        <div className="flex flex-col md:flex-row overflow-hidden flex-1">
+        <div className="flex flex-col md:flex-row flex-1 min-h-0 overflow-y-auto md:overflow-hidden custom-scrollbar">
           {/* Left Column: Customer Details */}
-          <div className="w-full md:w-1/3 border-r border-white/5 p-6 space-y-6 overflow-y-auto bg-black/20">
+          <div className="w-full md:w-1/3 border-b md:border-b-0 md:border-r border-white/5 p-5 sm:p-6 space-y-6 md:overflow-y-auto bg-black/20 shrink-0 md:shrink custom-scrollbar">
             <div>
               <h3 className="text-2xl font-heading font-semibold text-foreground mb-1">{customer.name}</h3>
               <p className="text-sm text-text-secondary">ID: {customer.id?.substring(0, 8)}...</p>
@@ -117,7 +117,7 @@ export default function CustomerDetailsModal({ isOpen, onClose, customer }: Cust
           </div>
 
           {/* Right Column: Purchase History */}
-          <div className="w-full md:w-2/3 p-6 overflow-y-auto custom-scrollbar">
+          <div className="w-full md:w-2/3 p-5 sm:p-6 md:overflow-y-auto custom-scrollbar">
             <h3 className="text-sm font-semibold text-primary uppercase tracking-wider mb-4">{t('customers.purchaseHistory')}</h3>
             
             {loading ? (

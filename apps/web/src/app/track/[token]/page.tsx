@@ -4,9 +4,10 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { PublicOrderTracking, ServiceOrderStatus } from '@maat/types';
 import { useTranslation } from '@/context/LanguageContext';
-import { LanguageToggle } from '@/components/layout/LanguageToggle';
 import { DigitalSignaturePad } from '@/components/services/DigitalSignaturePad';
 import { TermsAndPoliciesModal } from '@/components/legal/TermsAndPoliciesModal';
+import { functions } from '@/lib/firebase';
+import { httpsCallable } from 'firebase/functions';
 
 export default function PublicTrackingPage() {
   const params = useParams<{ token: string }>();
@@ -21,7 +22,54 @@ export default function PublicTrackingPage() {
   const [isSigning, setIsSigning] = useState(false);
   const [signSuccessMessage, setSignSuccessMessage] = useState<string | null>(null);
 
-  const fetchTracking = async () => {
+  // Public Review Form State (when order is LISTO or ENTREGADO)
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewTags, setReviewTags] = useState<string[]>(['Rápido']);
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  const REVIEW_TAG_OPTIONS = [
+    'Rápido',
+    'Excelente atención',
+    'Buen precio',
+    'Repuestos de calidad',
+    'Garantía clara',
+  ];
+
+  const toggleReviewTag = (tag: string) => {
+    setReviewTags((prev) =>
+      prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]
+    );
+  };
+
+  const handleSubmitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const orderMeta = tracking as any;
+    if (!orderMeta?.businessId || !reviewComment.trim()) return;
+    setReviewSubmitting(true);
+    setReviewError(null);
+    try {
+      const submitFn = httpsCallable(functions, 'reviews-submitReview');
+      await submitFn({
+        businessId: orderMeta.businessId,
+        orderId: orderMeta.orderId || orderMeta.id || null,
+        authorName: tracking?.customerName || 'Cliente Verificado',
+        rating: reviewRating,
+        tags: reviewTags,
+        comment: reviewComment.trim(),
+        serviceOrProductAcquired: `${tracking?.brand || ''} ${tracking?.model || ''}`.trim() || undefined,
+      });
+      setReviewSubmitted(true);
+    } catch (err: any) {
+      setReviewError(err?.message || 'No se pudo enviar tu calificación. Intenta nuevamente.');
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
+  const fetchTracking = async (bypassCache = false) => {
     if (!token) {
       setNotFound(true);
       setLoading(false);
@@ -31,9 +79,10 @@ export default function PublicTrackingPage() {
     setLoading(true);
     setNotFound(false);
     try {
-      const res = await fetch(`/api/track/${token}`, {
-        cache: 'no-store',
-      });
+      const res = await fetch(
+        `/api/track/${token}`,
+        bypassCache ? { cache: 'no-store' } : undefined
+      );
 
       if (!res.ok) {
         setNotFound(true);
@@ -80,7 +129,7 @@ export default function PublicTrackingPage() {
       }
 
       setSignSuccessMessage('¡Nota de remisión firmada con éxito! El servicio ha sido formalmente autorizado.');
-      await fetchTracking();
+      await fetchTracking(true);
     } finally {
       setIsSigning(false);
     }
@@ -159,12 +208,11 @@ export default function PublicTrackingPage() {
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col justify-between py-10 px-4 sm:px-6">
       <div className="max-w-xl w-full mx-auto space-y-6">
-        {/* Top bar with language switcher */}
+        {/* Top bar */}
         <div className="flex justify-between items-center">
           <div className="text-xs font-semibold text-text-secondary">
             {tracking?.businessName || 'MAAT Servicio Técnico'}
           </div>
-          <LanguageToggle variant="pill" />
         </div>
 
         {/* Brand Header */}
@@ -216,7 +264,7 @@ export default function PublicTrackingPage() {
             </div>
 
             <button
-              onClick={fetchTracking}
+              onClick={() => fetchTracking(true)}
               className="px-5 py-2.5 rounded-xl text-xs font-medium text-foreground bg-white/5 hover:bg-white/10 border border-border transition"
             >
               {t('tracking.retry')}
@@ -423,7 +471,7 @@ export default function PublicTrackingPage() {
               <div className="flex items-center justify-between pt-4 border-t border-border/50 text-[11px] text-text-secondary">
                 <span>{t('tracking.lastUpdated')} {lastRefreshed.toLocaleTimeString()}</span>
                 <button
-                  onClick={fetchTracking}
+                  onClick={() => fetchTracking(true)}
                   className="hover:text-primary transition flex items-center gap-1"
                 >
                   <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -441,11 +489,11 @@ export default function PublicTrackingPage() {
                   <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
                   </svg>
-                  Firma Requerida para Iniciar el Servicio
+                  {t('tracking.signatureRequiredTitle')}
                 </div>
 
                 <p className="text-xs text-text-secondary leading-relaxed">
-                  Para formalizar la recepción de tu bien y autorizar los trabajos técnicos, por favor revisa el diagnóstico inicial y dibuja tu firma digital aceptando la Nota de Remisión y las Políticas del Taller (Garantía y Cláusula de 30 días de resguardo).
+                  {t('tracking.signatureRequiredDesc')}
                 </p>
 
                 <DigitalSignaturePad
@@ -460,21 +508,21 @@ export default function PublicTrackingPage() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2 text-emerald-400 font-bold text-sm">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
-                    Nota de Remisión Firmada Digitalmente
+                    {t('tracking.signedNoticeTitle')}
                   </div>
                   <span className="text-[11px] font-mono text-text-secondary">
-                    Versión legal {tracking.termsVersion || '2026.1'}
+                    {t('tracking.legalVersion', { version: tracking.termsVersion || '2026.1' })}
                   </span>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-black/30 border border-white/5 flex items-center justify-between gap-4 flex-wrap">
                   <div className="space-y-1 text-xs">
                     <div className="text-text-secondary">
-                      Firmado por: <strong className="text-foreground">{tracking.signedByUserName || tracking.customerName}</strong>
+                      {t('tracking.signedBy')} <strong className="text-foreground">{tracking.signedByUserName || tracking.customerName}</strong>
                     </div>
                     {tracking.signedAt && (
                       <div className="text-[11px] text-text-secondary">
-                        Fecha: {new Date(tracking.signedAt?.toDate ? tracking.signedAt.toDate() : tracking.signedAt).toLocaleString('es-MX')}
+                        {t('tracking.signedDate')} {new Date(tracking.signedAt?.toDate ? tracking.signedAt.toDate() : tracking.signedAt).toLocaleString(language === 'en' ? 'en-US' : 'es-MX')}
                       </div>
                     )}
                   </div>
@@ -492,15 +540,100 @@ export default function PublicTrackingPage() {
                 </div>
 
                 <div className="flex items-center justify-between text-xs text-text-secondary pt-1">
-                  <span>Garantía de {tracking.warrantyDays || 30} días aplicable tras entrega.</span>
+                  <span>{t('tracking.signedWarrantyNotice', { days: tracking.warrantyDays || 30 })}</span>
                   <button
                     type="button"
                     onClick={() => setIsPoliciesOpen(true)}
                     className="text-primary hover:underline font-medium"
                   >
-                    Ver póliza firmada →
+                    {t('tracking.viewSignedPolicy')}
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Customer Review Form when service is Ready or Delivered */}
+            {(tracking.status === 'LISTO' || tracking.status === 'ENTREGADO') && (tracking as any)?.businessId && (
+              <div className="p-6 rounded-3xl bg-card border border-white/10 space-y-4 shadow-xl">
+                {reviewSubmitted ? (
+                  <div className="text-center py-4 space-y-2">
+                    <p className="text-emerald-400 font-bold text-base">
+                      {t('tracking.reviewThanks')}
+                    </p>
+                    <p className="text-xs text-text-secondary">
+                      {t('tracking.reviewThanksDesc')}
+                    </p>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSubmitReview} className="space-y-4">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <h3 className="text-base font-heading font-bold text-foreground">
+                          {t('tracking.rateExperienceTitle')}
+                        </h3>
+                        <p className="text-xs text-text-secondary">
+                          {t('tracking.rateExperienceSubtitle', { folio: tracking.folio || '' })}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            onClick={() => setReviewRating(star)}
+                            className={`text-2xl transition-transform hover:scale-110 cursor-pointer ${
+                              star <= reviewRating ? 'text-amber-400' : 'text-white/20'
+                            }`}
+                            aria-label={`${star} estrellas`}
+                          >
+                            ★
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {REVIEW_TAG_OPTIONS.map((tag) => {
+                        const active = reviewTags.includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => toggleReviewTag(tag)}
+                            className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-primary/15 border-primary/40 text-primary'
+                                : 'bg-white/5 border-white/10 text-text-secondary hover:text-foreground'
+                            }`}
+                          >
+                            {tag}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <textarea
+                      required
+                      rows={3}
+                      value={reviewComment}
+                      onChange={(e) => setReviewComment(e.target.value)}
+                      placeholder={t('tracking.reviewCommentPlaceholder')}
+                      className="w-full bg-input/60 border border-white/10 rounded-xl px-4 py-3 text-sm text-foreground resize-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    />
+
+                    {reviewError && (
+                      <p className="text-xs text-rose-400">{reviewError}</p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={reviewSubmitting || !reviewComment.trim()}
+                      className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-primary text-background font-bold text-sm hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+                    >
+                      {reviewSubmitting ? t('tracking.submittingReview') : t('tracking.submitReviewBtn')}
+                    </button>
+                  </form>
+                )}
               </div>
             )}
 

@@ -1,23 +1,37 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { adminDb } from '@/lib/firebase-admin';
-import { db } from '@/lib/firebase';
-import { collectionGroup, getDocs, query, where, limit } from 'firebase/firestore';
-import { calculatePickupWaitingPeriod, canDeclareAbandoned } from '@maat/core';
+import { calculatePickupWaitingPeriod } from '@maat/core';
 import { ServiceOrder } from '@maat/types';
+
+function isAuthorizedCronRequest(authHeader: string | null, cronSecret: string | undefined): boolean {
+  if (!cronSecret || !authHeader || !authHeader.startsWith('Bearer ')) {
+    return false;
+  }
+  const provided = authHeader.slice('Bearer '.length);
+  const expectedHash = crypto.createHash('sha256').update(cronSecret).digest();
+  const providedHash = crypto.createHash('sha256').update(provided).digest();
+  return crypto.timingSafeEqual(expectedHash, providedHash);
+}
 
 export async function GET(request: NextRequest) {
   try {
     const authHeader = request.headers.get('authorization');
     const cronSecret = process.env.CRON_SECRET;
 
-    // Fail-closed security
-    if (process.env.NODE_ENV === 'production' || cronSecret) {
-      if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
-        return NextResponse.json(
-          { error: 'No autorizado: Se requiere secret de cron válido.' },
-          { status: 401 }
-        );
-      }
+    // Unconditional fail-closed authorization with timing-safe comparison
+    if (!isAuthorizedCronRequest(authHeader, cronSecret)) {
+      return NextResponse.json(
+        { error: 'No autorizado: Se requiere secret de cron válido.' },
+        { status: 401 }
+      );
+    }
+
+    if (!adminDb) {
+      return NextResponse.json(
+        { error: 'Servicio de base de datos no disponible.' },
+        { status: 503 }
+      );
     }
 
     const now = new Date();
@@ -25,38 +39,15 @@ export async function GET(request: NextRequest) {
     let expiredDeclaredCount = 0;
     let urgentCount = 0;
 
-    let docs: any[] = [];
-    let adminDbSuccessful = false;
+    const snap = await adminDb
+      .collectionGroup('serviceOrders')
+      .where('status', '==', 'LISTO')
+      .limit(200)
+      .get();
 
-    if (adminDb) {
-      try {
-        const snap = await adminDb
-          .collectionGroup('serviceOrders')
-          .where('status', '==', 'LISTO')
-          .limit(200)
-          .get();
-        docs = snap.docs;
-        adminDbSuccessful = true;
-      } catch (err) {
-        console.warn('Admin SDK collectionGroup error, using fallback:', err);
-      }
-    }
+    const batch = adminDb.batch();
 
-    if (!adminDbSuccessful) {
-      try {
-        const filteredQuery = query(
-          collectionGroup(db, 'serviceOrders'),
-          where('status', '==', 'LISTO'),
-          limit(200)
-        );
-        const snap = await getDocs(filteredQuery);
-        docs = snap.docs;
-      } catch (clientErr) {
-        console.error('Client SDK collectionGroup error:', clientErr);
-      }
-    }
-
-    for (const d of docs) {
+    for (const d of snap.docs) {
       examinedCount++;
       const order = d.data() as ServiceOrder;
 
@@ -69,7 +60,6 @@ export async function GET(request: NextRequest) {
       const waitingInfo = calculatePickupWaitingPeriod(readyDate, now, 30);
 
       if (waitingInfo.isExpired) {
-        // Auto-declare abandonment
         const history = order.history || [];
         const reason = `Vencimiento del plazo de 30 días naturales sin retiro (${waitingInfo.daysWaiting} días transcurridos). Declaratoria automática de abandono para venta y recuperación de refacciones y costos.`;
 
@@ -87,19 +77,21 @@ export async function GET(request: NextRequest) {
           },
         });
 
-        if (d.ref.update) {
-          await d.ref.update({
-            status: 'ABANDONADO',
-            abandonedAt: new Date(),
-            abandonReason: reason,
-            history,
-            updatedAt: new Date(),
-          });
-        }
+        batch.update(d.ref, {
+          status: 'ABANDONADO',
+          abandonedAt: new Date(),
+          abandonReason: reason,
+          history,
+          updatedAt: new Date(),
+        });
         expiredDeclaredCount++;
       } else if (waitingInfo.urgencyLevel === 'URGENT') {
         urgentCount++;
       }
+    }
+
+    if (expiredDeclaredCount > 0) {
+      await batch.commit();
     }
 
     return NextResponse.json({
@@ -110,10 +102,10 @@ export async function GET(request: NextRequest) {
       urgentCount,
       message: `Revisión de 30 días completada. ${expiredDeclaredCount} órdenes pasaron a ABANDONADO PARA VENTA.`,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error in service orders abandonment cron:', error);
     return NextResponse.json(
-      { error: error?.message || 'Error interno del servidor en tarea de abandono.' },
+      { error: 'Error interno del servidor en tarea de abandono.' },
       { status: 500 }
     );
   }

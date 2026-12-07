@@ -1,5 +1,6 @@
 import { CallableRequest } from "firebase-functions/v2/https";
 import { db, paths } from "../shared/firestore";
+import { getServerCached } from "../shared/cache";
 import {
   permissionDeniedError,
   requireAuthError,
@@ -23,9 +24,36 @@ export function verifyAuthenticated(request: CallableRequest<any>): Authenticate
 }
 
 /**
+ * Verifies that the authenticated caller has platform-level SUPER_ADMIN privileges
+ * via Firebase Auth custom claims (superAdmin === true || role === "SUPER_ADMIN")
+ * or an active server-managed document in superAdmins/{uid}.
+ */
+export async function verifySuperAdmin(
+  request: CallableRequest<any>
+): Promise<AuthenticatedActor> {
+  const actor = verifyAuthenticated(request);
+  const claims = (request.auth?.token || {}) as Record<string, unknown>;
+
+  if (
+    claims.superAdmin === true ||
+    String(claims.role || "").toUpperCase() === "SUPER_ADMIN"
+  ) {
+    return actor;
+  }
+
+  const superAdminSnap = await db.collection("superAdmins").doc(actor.uid).get();
+  if (superAdminSnap.exists && superAdminSnap.data()?.active !== false) {
+    return actor;
+  }
+
+  permissionDeniedError(
+    "Acceso restringido: esta seccion requiere privilegios de Super Administrador (SUPER_ADMIN)."
+  );
+}
+
+/**
  * Verifies that the authenticated user is an active member/staff of the target business.
- * Checks canonical businessMembers/{businessId}_{uid}, businesses/{businessId}.ownerId,
- * businesses/{businessId}/employees/{uid}, and businesses/{businessId}/members/{uid}.
+ * Checks businesses/{businessId}.ownerId and canonical businessMembers/{businessId}_{uid}.
  */
 export async function verifyBusinessMember(
   request: CallableRequest<any>,
@@ -43,18 +71,27 @@ export async function verifyBusinessMember(
     permissionDeniedError("Identificador de negocio invalido.");
   }
 
-  const [bizSnap, topMemberSnap, empSnap, subMemberSnap] = await Promise.all([
-    paths.business(businessId).get(),
-    paths.businessMember(businessId, actor.uid).get(),
-    paths.employees(businessId).doc(actor.uid).get(),
-    paths.members(businessId).doc(actor.uid).get(),
-  ]);
+  const tokenClaims = (request.auth?.token || {}) as Record<string, unknown>;
+  const tenantsClaim =
+    tokenClaims.tenants && typeof tokenClaims.tenants === "object"
+      ? (tokenClaims.tenants as Record<string, unknown>)
+      : null;
+  const claimedRole = tenantsClaim ? normalizeRole(tenantsClaim[businessId]) : null;
 
-  if (!bizSnap.exists) {
+  const bizDataCached = await getServerCached<Record<string, any> | null>(
+    `biz_auth_meta:${businessId}`,
+    async () => {
+      const snap = await paths.business(businessId).get();
+      return snap.exists ? snap.data() || {} : null;
+    },
+    2 * 60_000
+  );
+
+  if (!bizDataCached) {
     permissionDeniedError("El negocio solicitado no existe.");
   }
 
-  const bizData = bizSnap.data() || {};
+  const bizData = bizDataCached;
   let resolvedRole: "OWNER" | "ADMIN" | "MANAGER" | "CASHIER" | null = null;
   let isActive = true;
   let permissions: string[] = [];
@@ -62,22 +99,18 @@ export async function verifyBusinessMember(
 
   if (bizData.ownerId === actor.uid) {
     resolvedRole = "OWNER";
-  } else if (topMemberSnap.exists) {
-    const data = topMemberSnap.data() || {};
-    isActive = data.status === "active";
-    resolvedRole = normalizeRole(data.role);
-    permissions = Array.isArray(data.permissions) ? data.permissions : [];
-    displayName = data.displayName || displayName;
-  } else if (empSnap.exists) {
-    const data = empSnap.data() || {};
-    isActive = data.isActive !== false;
-    resolvedRole = normalizeRole(data.role);
-    displayName = data.displayName || displayName;
-  } else if (subMemberSnap.exists) {
-    const data = subMemberSnap.data() || {};
-    isActive = data.status !== "inactive" && data.status !== "suspended";
-    resolvedRole = normalizeRole(data.role);
-    permissions = Array.isArray(data.permissions) ? data.permissions : [];
+  } else if (claimedRole) {
+    // Zero-read fast path via Firebase Auth Custom Claims (revoked members have tokens revoked)
+    resolvedRole = claimedRole;
+  } else {
+    const topMemberSnap = await paths.businessMember(businessId, actor.uid).get();
+    if (topMemberSnap.exists) {
+      const data = topMemberSnap.data() || {};
+      isActive = data.status === "active";
+      resolvedRole = normalizeRole(data.role);
+      permissions = Array.isArray(data.permissions) ? data.permissions : [];
+      displayName = data.displayName || displayName;
+    }
   }
 
   if (!resolvedRole || !isActive) {
@@ -99,6 +132,7 @@ export async function verifyBusinessMember(
     role: resolvedRole,
     status: "active",
     permissions,
+    businessData: bizData,
   };
 }
 

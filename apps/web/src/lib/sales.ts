@@ -1,15 +1,38 @@
-import { db, storage } from './firebase';
-import { collection, doc, runTransaction, serverTimestamp, getDocs, query, orderBy, limit, where } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
+import { db } from './firebase';
+import {
+  collection,
+  doc,
+  runTransaction,
+  serverTimestamp,
+  getDoc,
+  getDocs,
+  getDocsFromServer,
+  query,
+  orderBy,
+  limit,
+  where,
+  startAfter,
+  DocumentSnapshot,
+} from 'firebase/firestore';
 import { Product } from './inventory';
+import { CashShift } from '@maat/types';
 import { createNotification } from './notifications';
-import { getCachedData, invalidateCache } from './cache';
+import { getCachedData, invalidateCache, peekCachedData, updateCachedData } from './cache';
+import { generateLocalId } from '@maat/core';
+import { uploadCompressedBusinessAsset } from './storage-uploads';
 
 export type PaymentMethod = 'CASH' | 'CARD' | 'TRANSFER';
 
 export interface CartItem {
   product: any; // Can be Product or Service
   quantity: number;
+}
+
+export interface SaleExtraMetadata {
+  customerPhone?: string;
+  customerAddress?: string;
+  authorizationCode?: string;
+  taxRate?: number;
 }
 
 export interface Sale {
@@ -22,69 +45,313 @@ export interface Sale {
     cost: number;
     quantity: number;
     total: number;
+    isService?: boolean;
   }[];
   subtotal: number;
   tax: number;
+  taxRate?: number;
   total: number;
+  discount?: number;
+  discountPercent?: number;
   paymentMethod: PaymentMethod;
+  authorizationCode?: string;
   amountPaid: number;
   change: number;
   cashierId: string;
   customerId?: string;
   customerName?: string;
+  customerPhone?: string;
+  customerAddress?: string;
   receiptUrl?: string;
+  syncedFrom?: 'offline';
+  localId?: string;
   createdAt?: any;
 }
 
-export const uploadReceiptImage = async (businessId: string, file: File): Promise<string> => {
-  if (!businessId || !file) throw new Error("Invalid parameters for upload");
-  
-  const fileExtension = file.name.split('.').pop();
-  const uniqueName = `${Date.now()}_${Math.random().toString(36).substring(2, 9)}.${fileExtension}`;
-  const storageRef = ref(storage, `businesses/${businessId}/receipts/${uniqueName}`);
-  
-  await uploadBytes(storageRef, file);
-  return await getDownloadURL(storageRef);
+export interface OfflineSale {
+  localId: string;
+  businessId: string;
+  cartItems: CartItem[];
+  paymentMethod: PaymentMethod;
+  authorizationCode?: string;
+  amountPaid: number;
+  change: number;
+  cashierId: string;
+  tax: number;
+  taxRate?: number;
+  customerId?: string;
+  customerName?: string;
+  customerPhone?: string;
+  customerAddress?: string;
+  receiptUrl?: string;
+  subtotal: number;
+  total: number;
+  createdAt: string;
+  synced: boolean;
+}
+
+const OFFLINE_SALES_KEY = (bid: string) => `maat_offline_sales_${bid}`;
+
+export const getOfflineSales = (businessId: string): OfflineSale[] => {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(OFFLINE_SALES_KEY(businessId));
+    return raw ? JSON.parse(raw) : [];
+  } catch (e) {
+    console.error('Error reading offline sales:', e);
+    return [];
+  }
+};
+
+export const saveOfflineSale = (businessId: string, sale: OfflineSale): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const sales = getOfflineSales(businessId);
+    sales.push(sale);
+    localStorage.setItem(OFFLINE_SALES_KEY(businessId), JSON.stringify(sales));
+  } catch (e) {
+    console.error('Error saving offline sale:', e);
+  }
+};
+
+export const removeOfflineSale = (businessId: string, localId: string): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    const sales = getOfflineSales(businessId).filter(s => s.localId !== localId);
+    localStorage.setItem(OFFLINE_SALES_KEY(businessId), JSON.stringify(sales));
+  } catch (e) {
+    console.error('Error removing offline sale:', e);
+  }
+};
+
+export const uploadReceiptImage = async (
+  businessId: string,
+  file: File,
+  businessName?: string
+): Promise<string> => {
+  return uploadCompressedBusinessAsset({
+    businessId,
+    businessName,
+    subfolder: 'receipts',
+    file,
+    filePrefix: 'receipt',
+  });
+};
+
+const SALES_TTL_MS = 5 * 60 * 1000;
+const SALES_STATS_TTL_MS = 5 * 60 * 1000;
+const SUPERSET_SALES_LIMITS = [200, 100, 50];
+
+export interface DailySalesStat {
+  id: string;
+  date: string; // YYYY-MM-DD
+  salesCount: number;
+  revenue: number;
+  cashRevenue: number;
+  cardRevenue: number;
+  transferRevenue: number;
+  offlineSalesCount?: number;
+  estimatedProfit?: number;
+}
+
+export interface SalesSummaryStat {
+  totalSalesCount: number;
+  totalRevenue: number;
+  cashRevenue: number;
+  cardRevenue: number;
+  transferRevenue: number;
+  offlineSalesCount?: number;
+  estimatedProfit?: number;
+}
+
+/**
+ * Reads pre-aggregated daily sales stats maintained by `onSaleCreated` (`businesses/{bid}/stats/daily_YYYY-MM-DD`).
+ * Dramatically cuts Dashboard and Report reads compared to scanning raw `sales` documents.
+ */
+export const getDailySalesStats = async (
+  businessId: string,
+  days = 30
+): Promise<DailySalesStat[]> => {
+  if (!businessId) return [];
+  const safeDays = Math.min(Math.max(days, 1), 365);
+
+  return getCachedData(
+    `sales_stats_${businessId}_daily_${safeDays}`,
+    async () => {
+      const start = new Date();
+      start.setUTCDate(start.getUTCDate() - safeDays);
+      const startKey = start.toISOString().split('T')[0];
+
+      const statsRef = collection(db, `businesses/${businessId}/stats`);
+      const q = query(
+        statsRef,
+        where('date', '>=', startKey),
+        orderBy('date', 'desc'),
+        limit(safeDays + 2)
+      );
+      const snap = await getDocs(q);
+      return snap.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            date: String(data.date || d.id.replace(/^daily_/, '')),
+            salesCount: Number(data.salesCount || 0),
+            revenue: Number(data.revenue || 0),
+            cashRevenue: Number(data.cashRevenue || 0),
+            cardRevenue: Number(data.cardRevenue || 0),
+            transferRevenue: Number(data.transferRevenue || 0),
+            offlineSalesCount: Number(data.offlineSalesCount || 0),
+            estimatedProfit: Number(data.estimatedProfit || 0),
+          } as DailySalesStat;
+        })
+        .reverse();
+    },
+    SALES_STATS_TTL_MS
+  );
+};
+
+/**
+ * Reads the single pre-aggregated summary document (`businesses/{bid}/stats/summary`).
+ */
+export const getSalesSummary = async (
+  businessId: string
+): Promise<SalesSummaryStat | null> => {
+  if (!businessId) return null;
+  return getCachedData(
+    `sales_stats_${businessId}_summary`,
+    async () => {
+      const snap = await getDoc(doc(db, `businesses/${businessId}/stats`, 'summary'));
+      if (!snap.exists()) return null;
+      const data = snap.data();
+      return {
+        totalSalesCount: Number(data.totalSalesCount || 0),
+        totalRevenue: Number(data.totalRevenue || 0),
+        cashRevenue: Number(data.cashRevenue || 0),
+        cardRevenue: Number(data.cardRevenue || 0),
+        transferRevenue: Number(data.transferRevenue || 0),
+        offlineSalesCount: Number(data.offlineSalesCount || 0),
+        estimatedProfit: Number(data.estimatedProfit || 0),
+      };
+    },
+    SALES_STATS_TTL_MS
+  );
+};
+
+export interface SalesPageResult {
+  items: Sale[];
+  lastDoc: DocumentSnapshot | null;
+  hasMore: boolean;
+}
+
+/**
+ * Cursor-paginated sales reader for transaction tables without scanning hundreds of docs up front.
+ */
+export const getSalesPage = async (
+  businessId: string,
+  pageSize = 25,
+  cursor?: DocumentSnapshot | null
+): Promise<SalesPageResult> => {
+  if (!businessId) return { items: [], lastDoc: null, hasMore: false };
+  const salesRef = collection(db, `businesses/${businessId}/sales`);
+  const constraints: any[] = [orderBy('createdAt', 'desc'), limit(pageSize + 1)];
+  if (cursor) {
+    constraints.splice(1, 0, startAfter(cursor));
+  }
+  const snap = await getDocs(query(salesRef, ...constraints));
+  const hasMore = snap.docs.length > pageSize;
+  const pageDocs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+  return {
+    items: pageDocs.map((docSnap) => ({
+      id: docSnap.id,
+      ...docSnap.data(),
+      createdAt: docSnap.data().createdAt?.toDate(),
+    })) as Sale[],
+    lastDoc: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+    hasMore,
+  };
 };
 
 export const getSales = async (businessId: string, limitCount = 50): Promise<Sale[]> => {
   if (!businessId) return [];
-  return getCachedData(`sales_${businessId}_${limitCount}`, async () => {
-    const salesRef = collection(db, `businesses/${businessId}/sales`);
-    const q = query(salesRef, orderBy('createdAt', 'desc'), limit(limitCount));
-    const snapshot = await getDocs(q);
-    
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data(),
-      createdAt: doc.data().createdAt?.toDate()
-    })) as Sale[];
-  });
+
+  for (const superset of SUPERSET_SALES_LIMITS) {
+    if (superset >= limitCount) {
+      const cached = peekCachedData<Sale[]>(`sales_${businessId}_${superset}`, SALES_TTL_MS);
+      if (cached) {
+        return cached.slice(0, limitCount);
+      }
+    }
+  }
+
+  return getCachedData(
+    `sales_${businessId}_${limitCount}`,
+    async () => {
+      const salesRef = collection(db, `businesses/${businessId}/sales`);
+      const q = query(salesRef, orderBy('createdAt', 'desc'), limit(limitCount));
+      let snapshot;
+      try {
+        snapshot = await getDocs(q);
+      } catch {
+        snapshot = await getDocsFromServer(q);
+      }
+
+      return snapshot.docs.map((docSnap) => ({
+        id: docSnap.id,
+        ...docSnap.data(),
+        createdAt: docSnap.data().createdAt?.toDate(),
+      })) as Sale[];
+    },
+    SALES_TTL_MS
+  );
 };
 
 export const getSalesByDateRange = async (businessId: string, startDate: Date, endDate: Date): Promise<Sale[]> => {
   if (!businessId) return [];
-  const cacheKey = `sales_${businessId}_range_${startDate.getTime()}_${endDate.getTime()}`;
-  return getCachedData(cacheKey, async () => {
-    const salesRef = collection(db, `businesses/${businessId}/sales`);
-    // Ideally we'd use where('createdAt', '>=', startDate) but that might require an index.
-    // Given this is a report, let's just fetch recent sales or rely on the same technique if it fails.
-    // Actually, where on createdAt and orderBy createdAt usually doesn't require composite index if it's the same field.
-    const q = query(
-      salesRef,
-      where('createdAt', '>=', startDate),
-      where('createdAt', '<=', endDate),
-      orderBy('createdAt', 'desc')
-    );
-    
-    const snapshot = await getDocs(q);
-    
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data(),
-      createdAt: doc.data().createdAt?.toDate()
-    })) as Sale[];
-  });
+
+  // Derive from already-cached recent sales when the cached window covers [startDate, endDate]
+  for (const superset of SUPERSET_SALES_LIMITS) {
+    const cached = peekCachedData<Sale[]>(`sales_${businessId}_${superset}`, SALES_TTL_MS);
+    if (!cached) continue;
+    const oldest = cached[cached.length - 1]?.createdAt
+      ? new Date(cached[cached.length - 1].createdAt).getTime()
+      : null;
+    const isCompleteHistory = cached.length < superset;
+    const coversStart = isCompleteHistory || (oldest !== null && oldest <= startDate.getTime());
+    if (coversStart) {
+      return cached.filter((s) => {
+        const ts = s.createdAt ? new Date(s.createdAt).getTime() : 0;
+        return ts >= startDate.getTime() && ts <= endDate.getTime();
+      });
+    }
+  }
+
+  // Bucket start/end so repeated clicks reuse the same cache key instead of busting per millisecond
+  const startBucket = Math.floor(startDate.getTime() / 60_000);
+  const endBucket = Math.floor(endDate.getTime() / 300_000);
+  const cacheKey = `sales_${businessId}_range_${startBucket}_${endBucket}`;
+  return getCachedData(
+    cacheKey,
+    async () => {
+      const salesRef = collection(db, `businesses/${businessId}/sales`);
+      const q = query(
+        salesRef,
+        where('createdAt', '>=', startDate),
+        where('createdAt', '<=', endDate),
+        orderBy('createdAt', 'desc'),
+        limit(1000)
+      );
+
+      const snapshot = await getDocs(q);
+
+      return snapshot.docs.map((docSnap) => ({
+        id: docSnap.id,
+        ...docSnap.data(),
+        createdAt: docSnap.data().createdAt?.toDate(),
+      })) as Sale[];
+    },
+    SALES_TTL_MS
+  );
 };
 
 export const getCustomerSales = async (businessId: string, customerId: string, limitCount = 50): Promise<Sale[]> => {
@@ -111,9 +378,9 @@ export const getCustomerSales = async (businessId: string, customerId: string, l
 };
 
 /**
- * Processes a sale: Saves the transaction and updates inventory stock atomically.
+ * Processes a sale online: Saves the transaction and updates inventory stock atomically.
  */
-export const processSale = async (
+export const processSaleOnline = async (
   businessId: string, 
   cartItems: CartItem[], 
   paymentMethod: PaymentMethod,
@@ -123,7 +390,10 @@ export const processSale = async (
   tax: number,
   customerId?: string,
   customerName?: string,
-  receiptUrl?: string
+  receiptUrl?: string,
+  offlineLocalId?: string,
+  discount = 0,
+  extra?: SaleExtraMetadata
 ): Promise<string> => {
   if (!businessId || cartItems.length === 0) throw new Error("Invalid sale data");
 
@@ -139,14 +409,25 @@ export const processSale = async (
   }
   const uniqueCartItems = Array.from(consolidatedMap.values());
 
-  // Check for active open cash shift (DAT-02)
-  const shiftsRef = collection(db, `businesses/${businessId}/cashShifts`);
-  const openShiftQuery = query(shiftsRef, where('status', '==', 'OPEN'), limit(1));
-  const openShiftSnap = await getDocs(openShiftQuery);
-  const activeShiftRef = !openShiftSnap.empty ? openShiftSnap.docs[0].ref : null;
+  // Resolve open cash shift ref from active cache when available (transaction verifies live status)
+  const cachedShift = peekCachedData<CashShift | null>(
+    `cash_shift_active_${businessId}`,
+    2 * 60 * 1000
+  );
+  let activeShiftRef = cachedShift?.id
+    ? doc(db, `businesses/${businessId}/cashShifts`, cachedShift.id)
+    : null;
+  if (!activeShiftRef) {
+    const shiftsRef = collection(db, `businesses/${businessId}/cashShifts`);
+    const openShiftQuery = query(shiftsRef, where('status', '==', 'OPEN'), limit(1));
+    const openShiftSnap = await getDocs(openShiftQuery);
+    activeShiftRef = !openShiftSnap.empty ? openShiftSnap.docs[0].ref : null;
+  }
 
   const notificationsToSend: Array<{ type: 'LOW_STOCK' | 'SALE'; title: string; message: string; link: string }> = [];
   let calculatedFinalTotal = 0;
+  let committedStockMap = new Map<string, number>();
+  let committedSalePreview: Sale | null = null;
 
   const saleId = await runTransaction(db, async (transaction) => {
     // 0. Get current folio
@@ -221,6 +502,7 @@ export const processSale = async (
 
       // 3. Deduct stock
       const newStock = dbProduct.stock - cartItem.quantity;
+      committedStockMap.set(pDoc.id, newStock);
       transaction.update(pDoc.ref, {
         stock: newStock,
         updatedAt: serverTimestamp()
@@ -243,7 +525,7 @@ export const processSale = async (
       }
     }
 
-    const finalTotal = subtotal + tax;
+    const finalTotal = Math.max(0, subtotal - (discount || 0) + tax);
     calculatedFinalTotal = finalTotal;
 
     // 4. Create the sale document
@@ -255,6 +537,7 @@ export const processSale = async (
       subtotal,
       tax,
       total: finalTotal,
+      discount: discount || 0,
       paymentMethod,
       amountPaid,
       change,
@@ -264,10 +547,23 @@ export const processSale = async (
 
     if (customerId) saleRecord.customerId = customerId;
     if (customerName) saleRecord.customerName = customerName;
+    if (extra?.customerPhone) saleRecord.customerPhone = extra.customerPhone;
+    if (extra?.customerAddress) saleRecord.customerAddress = extra.customerAddress;
+    if (extra?.authorizationCode) saleRecord.authorizationCode = extra.authorizationCode;
+    if (typeof extra?.taxRate === 'number' && extra.taxRate > 0) saleRecord.taxRate = extra.taxRate;
     if (receiptUrl) saleRecord.receiptUrl = receiptUrl;
+    if (offlineLocalId) {
+      saleRecord.syncedFrom = 'offline';
+      saleRecord.localId = offlineLocalId;
+    }
 
     transaction.set(salesCollectionRef, saleRecord);
     transaction.set(metadataRef, { lastFolio: nextFolio }, { merge: true });
+    committedSalePreview = {
+      ...saleRecord,
+      id: salesCollectionRef.id,
+      createdAt: new Date(),
+    };
 
     // 5. Update cash shift if one is currently open (DAT-02)
     if (activeShiftDoc && activeShiftDoc.exists() && activeShiftDoc.data().status === 'OPEN') {
@@ -283,7 +579,7 @@ export const processSale = async (
         id: `mov_pos_${Date.now()}`,
         type: 'SALE',
         amount: finalTotal,
-        notes: `Venta POS #${nextFolio} (${paymentMethod})`,
+        notes: `Venta POS #${nextFolio} (${paymentMethod})${offlineLocalId ? ' [Sync Offline]' : ''}`,
         createdAt: new Date(),
       });
 
@@ -307,15 +603,189 @@ export const processSale = async (
     createNotification(businessId, 'SALE', 'Large Sale Completed', `A sale of $${calculatedFinalTotal.toFixed(2)} was just processed.`, '/admin/transactions');
   }
 
-  // Invalidate caches
-  invalidateCache(`sales_${businessId}`);
-  if (customerId) {
-    invalidateCache(`sales_${businessId}_customer_${customerId}`);
+  // Patch products and recent sales lists in-place to avoid re-reading 200+ docs after checkout
+  if (committedStockMap.size > 0) {
+    const now = new Date();
+    updateCachedData<Product[]>(`products_${businessId}`, (list) =>
+      list.map((p) =>
+        p.id && committedStockMap.has(p.id)
+          ? { ...p, stock: committedStockMap.get(p.id)!, updatedAt: now }
+          : p
+      )
+    );
   }
-  // Also invalidate products and cash shift caches
-  invalidateCache(`products_${businessId}`);
+  if (committedSalePreview) {
+    const previewSale = committedSalePreview;
+    for (const lim of [20, 50, 100, 200]) {
+      updateCachedData<Sale[]>(`sales_${businessId}_${lim}`, (list) =>
+        [previewSale, ...list].slice(0, lim)
+      );
+    }
+    if (customerId) {
+      updateCachedData<Sale[]>(`sales_${businessId}_customer_${customerId}_50`, (list) =>
+        [previewSale, ...list].slice(0, 50)
+      );
+    }
+  }
+  invalidateCache(`sales_${businessId}_range_`);
+  invalidateCache(`sales_stats_${businessId}`);
+  invalidateCache(`dashboard_low_stock_${businessId}`);
   invalidateCache(`cash_shift_active_${businessId}`);
   invalidateCache(`cash_shift_${businessId}`);
 
   return saleId;
+};
+
+/**
+ * Synchronizes queued offline sales to Firestore.
+ */
+export const syncOfflineSales = async (
+  businessId: string
+): Promise<{ synced: number; failed: number }> => {
+  if (typeof window === 'undefined' || !navigator.onLine) {
+    return { synced: 0, failed: 0 };
+  }
+  const pending = getOfflineSales(businessId);
+  if (pending.length === 0) return { synced: 0, failed: 0 };
+
+  let synced = 0;
+  let failed = 0;
+
+  for (const sale of pending) {
+    try {
+      await processSaleOnline(
+        businessId,
+        sale.cartItems,
+        sale.paymentMethod,
+        sale.amountPaid,
+        sale.change,
+        sale.cashierId,
+        sale.tax,
+        sale.customerId,
+        sale.customerName,
+        sale.receiptUrl,
+        sale.localId,
+        0,
+        {
+          customerPhone: sale.customerPhone,
+          customerAddress: sale.customerAddress,
+          authorizationCode: sale.authorizationCode,
+          taxRate: sale.taxRate,
+        }
+      );
+      removeOfflineSale(businessId, sale.localId);
+      synced++;
+    } catch (err) {
+      console.error(`Failed to sync offline sale ${sale.localId}:`, err);
+      failed++;
+    }
+  }
+
+  return { synced, failed };
+};
+
+/**
+ * Processes a sale: Attempts online transaction first. If the client is offline
+ * or a network error occurs, queues the sale locally and returns a local sale ID.
+ */
+export const processSale = async (
+  businessId: string, 
+  cartItems: CartItem[], 
+  paymentMethod: PaymentMethod,
+  amountPaid: number,
+  change: number,
+  cashierId: string,
+  tax: number,
+  customerId?: string,
+  customerName?: string,
+  receiptUrl?: string,
+  discount = 0,
+  extra?: SaleExtraMetadata
+): Promise<string> => {
+  const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+
+  const subtotal = cartItems.reduce((sum, item) => sum + (item.product.price * item.quantity), 0);
+  const total = Math.max(0, subtotal - (discount || 0) + tax);
+
+  if (isOffline) {
+    const localId = generateLocalId();
+    const offlineRecord: OfflineSale = {
+      localId,
+      businessId,
+      cartItems,
+      paymentMethod,
+      authorizationCode: extra?.authorizationCode,
+      amountPaid,
+      change,
+      cashierId,
+      tax,
+      taxRate: extra?.taxRate,
+      customerId,
+      customerName,
+      customerPhone: extra?.customerPhone,
+      customerAddress: extra?.customerAddress,
+      receiptUrl,
+      subtotal,
+      total,
+      createdAt: new Date().toISOString(),
+      synced: false
+    };
+    saveOfflineSale(businessId, offlineRecord);
+    return `offline_${localId}`;
+  }
+
+  try {
+    return await processSaleOnline(
+      businessId,
+      cartItems,
+      paymentMethod,
+      amountPaid,
+      change,
+      cashierId,
+      tax,
+      customerId,
+      customerName,
+      receiptUrl,
+      undefined,
+      discount,
+      extra
+    );
+  } catch (err: any) {
+    const isNetworkError =
+      !navigator.onLine ||
+      err?.code === 'unavailable' ||
+      err?.code === 'failed-precondition' ||
+      err?.message?.includes('offline') ||
+      err?.message?.includes('network');
+
+    if (isNetworkError) {
+      console.warn("Network error during sale, saving offline:", err);
+      const localId = generateLocalId();
+      const offlineRecord: OfflineSale = {
+        localId,
+        businessId,
+        cartItems,
+        paymentMethod,
+        authorizationCode: extra?.authorizationCode,
+        amountPaid,
+        change,
+        cashierId,
+        tax,
+        taxRate: extra?.taxRate,
+        customerId,
+        customerName,
+        customerPhone: extra?.customerPhone,
+        customerAddress: extra?.customerAddress,
+        receiptUrl,
+        subtotal,
+        total,
+        createdAt: new Date().toISOString(),
+        synced: false
+      };
+      saveOfflineSale(businessId, offlineRecord);
+      return `offline_${localId}`;
+    }
+
+    throw err;
+  }
 };

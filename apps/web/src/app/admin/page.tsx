@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { MetricCard } from '@/components/ui/MetricCard';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { getSales, Sale } from '@/lib/sales';
+import { DailySalesStat, getDailySalesStats, getSales, Sale } from '@/lib/sales';
 import { db } from '@/lib/firebase';
 import { collection, query, where, getCountFromServer } from 'firebase/firestore';
 import { hasPermission, Role } from '@/lib/rbac';
@@ -11,14 +11,20 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import TransactionReceiptModal from '@/components/pos/TransactionReceiptModal';
 import { RevenueChart } from '@/components/dashboard/RevenueChart';
+import { DecisionAIWidget } from '@/components/dashboard/DecisionAIWidget';
 import ReportModal from '@/components/dashboard/ReportModal';
 import { getActivePlan, PlanType } from '@/lib/subscriptions';
 import { useTranslation } from '@/context/LanguageContext';
+import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
+import { getCachedData, peekCachedData } from '@/lib/cache';
+import type { Product } from '@/lib/inventory';
+import type { Employee } from '@/lib/staff';
 
 export default function AdminDashboardPage() {
   const { user } = useAuth();
   const { t, language } = useTranslation();
   const [sales, setSales] = useState<Sale[]>([]);
+  const [dailyStats, setDailyStats] = useState<DailySalesStat[]>([]);
   const [metrics, setMetrics] = useState({
     todaysSales: 0,
     salesTrend: "0%",
@@ -46,18 +52,50 @@ export default function AdminDashboardPage() {
     const loadData = async () => {
       if (user?.currentBusinessId && ['OWNER', 'ADMIN', 'MANAGER'].includes(user?.role || '')) {
         try {
-          const [salesData, plan, lowStock, activeStaff] = await Promise.all([
-            getSales(user.currentBusinessId, 100),
-            getActivePlan(user.currentBusinessId),
-            getCountFromServer(query(collection(db, `businesses/${user.currentBusinessId}/products`), where('stock', '<=', 5)))
-              .then(snap => snap.data().count)
-              .catch(() => 0),
-            getCountFromServer(query(collection(db, `businesses/${user.currentBusinessId}/employees`), where('isActive', '!=', false)))
-              .then(snap => snap.data().count)
-              .catch(() => 0)
+          const bid = user.currentBusinessId;
+          const cachedProducts = peekCachedData<Product[]>(`products_${bid}`, 10 * 60 * 1000);
+          const cachedEmployees = peekCachedData<Employee[]>(`employees_${bid}`, 10 * 60 * 1000);
+
+          const lowStockPromise = cachedProducts
+            ? Promise.resolve(cachedProducts.filter((p) => (p.stock ?? 0) <= 5).length)
+            : getCachedData(
+                `dashboard_low_stock_${bid}`,
+                () =>
+                  getCountFromServer(
+                    query(collection(db, `businesses/${bid}/products`), where('stock', '<=', 5))
+                  )
+                    .then((snap) => snap.data().count)
+                    .catch(() => 0),
+                5 * 60 * 1000
+              );
+
+          const activeStaffPromise = cachedEmployees
+            ? Promise.resolve(cachedEmployees.filter((e) => e.isActive !== false).length)
+            : getCachedData(
+                `dashboard_active_staff_${bid}`,
+                () =>
+                  getCountFromServer(
+                    query(
+                      collection(db, 'businessMembers'),
+                      where('businessId', '==', bid),
+                      where('status', '==', 'active')
+                    )
+                  )
+                    .then((snap) => snap.data().count)
+                    .catch(() => 0),
+                5 * 60 * 1000
+              );
+
+          const [salesData, statsData, plan, lowStock, activeStaff] = await Promise.all([
+            getSales(bid, 20),
+            getDailySalesStats(bid, 30).catch(() => [] as DailySalesStat[]),
+            getActivePlan(bid),
+            lowStockPromise,
+            activeStaffPromise,
           ]);
           
           setSales(salesData);
+          setDailyStats(statsData);
           setActivePlan(plan);
 
           // Calculate Today's & Yesterday's Sales & Orders
@@ -71,17 +109,38 @@ export default function AdminDashboardPage() {
           let todaysOrders = 0;
           let yesterdaysSales = 0;
           let yesterdaysOrders = 0;
-          
-          salesData.forEach(sale => {
-            const saleDate = sale.createdAt ? new Date(sale.createdAt) : new Date();
-            if (saleDate >= todayStart) {
-              todaysSales += sale.total;
-              todaysOrders += 1;
-            } else if (saleDate >= yesterdayStart && saleDate < todayStart) {
-              yesterdaysSales += sale.total;
-              yesterdaysOrders += 1;
-            }
-          });
+
+          const oldestFetchedDate =
+            salesData.length > 0 && salesData[salesData.length - 1].createdAt
+              ? new Date(salesData[salesData.length - 1].createdAt)
+              : null;
+          const salesWindowCoversYesterday =
+            salesData.length < 20 || (oldestFetchedDate !== null && oldestFetchedDate < yesterdayStart);
+
+          if (!salesWindowCoversYesterday && statsData.length > 0) {
+            // High-volume store (>20 sales in last 48h): use pre-aggregated stats docs
+            const todayIso = new Date().toISOString().split('T')[0];
+            const yestDate = new Date();
+            yestDate.setUTCDate(yestDate.getUTCDate() - 1);
+            const yesterdayIso = yestDate.toISOString().split('T')[0];
+            const todayStat = statsData.find((s) => s.date === todayIso);
+            const yesterdayStat = statsData.find((s) => s.date === yesterdayIso);
+            todaysSales = todayStat?.revenue || 0;
+            todaysOrders = todayStat?.salesCount || 0;
+            yesterdaysSales = yesterdayStat?.revenue || 0;
+            yesterdaysOrders = yesterdayStat?.salesCount || 0;
+          } else {
+            salesData.forEach(sale => {
+              const saleDate = sale.createdAt ? new Date(sale.createdAt) : new Date();
+              if (saleDate >= todayStart) {
+                todaysSales += sale.total;
+                todaysOrders += 1;
+              } else if (saleDate >= yesterdayStart && saleDate < todayStart) {
+                yesterdaysSales += sale.total;
+                yesterdaysOrders += 1;
+              }
+            });
+          }
 
           // Compute Trends
           let salesTrend = "0%";
@@ -145,15 +204,17 @@ export default function AdminDashboardPage() {
           <p className="text-text-secondary mt-1">{t('dashboard.overviewSubtitle')}</p>
         </div>
         
-        <button 
-          onClick={() => setIsReportModalOpen(true)}
-          className="bg-secondary/10 hover:bg-secondary/20 text-secondary border border-secondary/20 font-bold py-2.5 px-6 rounded-xl transition-all flex items-center gap-2"
-        >
-          <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-          </svg>
-          {t('dashboard.generateReport')}
-        </button>
+        {hasPermission(user?.role as Role, 'EXPORT_FINANCIAL_REPORTS', Boolean(user?.isSuperAdmin)) && (
+          <button 
+            onClick={() => setIsReportModalOpen(true)}
+            className="w-full sm:w-auto bg-secondary/10 hover:bg-secondary/20 text-secondary border border-secondary/20 font-bold py-2.5 px-6 rounded-xl transition-all flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            {t('dashboard.generateReport')}
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
@@ -185,9 +246,14 @@ export default function AdminDashboardPage() {
         />
       </div>
 
+      {/* Decision AI Strategic Insights */}
+      {user?.currentBusinessId && (
+        <DecisionAIWidget businessId={user.currentBusinessId} />
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 glass-panel p-6 rounded-3xl border border-white/5 h-96 flex flex-col">
-          <RevenueChart sales={sales} />
+          <RevenueChart sales={sales} dailyStats={dailyStats} />
         </div>
         
         <div className="glass-panel p-6 rounded-3xl border border-white/5 h-96 flex flex-col">
@@ -199,7 +265,12 @@ export default function AdminDashboardPage() {
               </Link>
             )}
           </div>
-          <div className="flex-1 overflow-y-auto space-y-4 pr-2 custom-scrollbar">
+          <ScrollIndicatorArea
+            direction="vertical"
+            className="flex-1 min-h-0"
+            contentClassName="space-y-4 pr-2"
+            fadeFromClass="from-[#101620]/90"
+          >
             {user?.role !== 'OWNER' ? (
               <div className="h-full flex items-center justify-center text-text-secondary opacity-50 p-4 text-center text-sm border-2 border-dashed border-white/5 rounded-2xl">
                 {t('dashboard.ownerOnlyNotice')}
@@ -234,7 +305,7 @@ export default function AdminDashboardPage() {
                 );
               })
             )}
-          </div>
+          </ScrollIndicatorArea>
         </div>
       </div>
 

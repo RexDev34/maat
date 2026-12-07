@@ -8,9 +8,14 @@ if (!getApps().length) {
 setGlobalOptions({
   region: "us-central1",
   maxInstances: 10,
+  minInstances: 0,
+  memory: "256MiB",
+  concurrency: 40,
 });
 
-// Chat & Human Intervention Functions
+// ============================================================================
+// 1. Canonical Web Admin Chat, AI & Human Intervention Functions
+// ============================================================================
 export { createConversation } from "./chat/createConversation";
 export { sendCustomerMessage } from "./chat/sendCustomerMessage";
 export { commitAIReply } from "./chat/commitAIReply";
@@ -20,24 +25,97 @@ export { assignConversation } from "./chat/assignConversation";
 export { resolveConversation } from "./chat/resolveConversation";
 export { updateAIConfig } from "./chat/updateAIConfig";
 export { manageAIKnowledge } from "./chat/manageAIKnowledge";
+export { acceptInvite } from "./staff/acceptInvite";
+export {
+  onBusinessMemberClaimsSync,
+  onBusinessOwnerClaimsSync,
+  authSyncTenantClaims,
+} from "./security/customClaims";
 
-// Authorized Read-Only Business Tools
-export { searchProducts } from "./business-tools/searchProducts";
-export { getProductDetails } from "./business-tools/getProductDetails";
-export { checkStock } from "./business-tools/checkStock";
-export { getProductPrice } from "./business-tools/getProductPrice";
-export { checkCompatibility } from "./business-tools/checkCompatibility";
-export { searchServices } from "./business-tools/searchServices";
-export { checkServiceAvailability } from "./business-tools/checkServiceAvailability";
-export { getBusinessInfo } from "./business-tools/getBusinessInfo";
+// ============================================================================
+// 2. Authorized Read-Only Business Tools (Consolidated AI Grounding Dispatcher)
+// ============================================================================
+export { executeBusinessTool } from "./business-tools/executeBusinessTool";
 
-// Private Administrator Copilot Functions
-export { summarizeConversation } from "./admin-copilot/summarizeConversation";
-export { suggestResponse } from "./admin-copilot/suggestResponse";
-export { analyzeCustomerRequest } from "./admin-copilot/analyzeCustomerRequest";
+// ============================================================================
+// 3. Private Administrator Copilot (Consolidated Dispatcher)
+// ============================================================================
+export { adminCopilotAction } from "./admin-copilot/adminCopilotAction";
 
-// Notifications & FCM Device Tokens
-export { registerDeviceToken } from "./notifications/fcm";
-
-// Service Orders Document Retention
+// ============================================================================
+// 4. Notifications, Retention, Analytics & Decision AI
+// ============================================================================
 export { checkPdfRetention } from "./pdf-retention";
+export { onSaleCreated } from "./aggregations/salesStats";
+export { onServiceOrderStatusChanged } from "./notifications/orderNotifications";
+export { aiGetDecisionRecommendations, scheduledDecisionAI } from "./ai/decisionEngine";
+
+// ============================================================================
+// 5. Real-Time Marketplace & Public Catalog Sync Triggers
+// ============================================================================
+export {
+  onBusinessWritten,
+  onProductWritten,
+  onServiceWritten,
+} from "./marketplace/publicSync";
+
+// ============================================================================
+// 6. Grouped Cross-Platform & Mobile Callables (Firebase v2 group-fn naming)
+//    Deploys cleanly as: chat-startConversation, serviceOrders-getPublicTracking, etc.
+// ============================================================================
+import {
+  chatStartConversation,
+  chatSendCustomerMessage,
+  chatGetConversation,
+  chatRequestHuman,
+} from "./chat/mobileAliases";
+import {
+  serviceOrdersGetPublicTracking,
+  serviceOrdersGetMyOrders,
+  serviceOrdersSignOrder,
+  serviceOrdersUpdateStatus,
+} from "./service-orders/getPublicTracking";
+import { documentsGetRemissionNote } from "./documents/getRemissionNote";
+import {
+  paymentsCreatePaymentSheet,
+  paymentsCreateCustomerPortalSession,
+  paymentsCreateInvoice,
+} from "./payments/createPaymentSheet";
+import {
+  reviewsSubmitReview,
+  reviewsReplyToReview,
+} from "./reviews/reviews";
+import { customersLinkByPhone } from "./customers/linkByPhone";
+
+export const chat = {
+  startConversation: chatStartConversation,
+  sendCustomerMessage: chatSendCustomerMessage,
+  getConversation: chatGetConversation,
+  requestHuman: chatRequestHuman,
+};
+
+export const serviceOrders = {
+  getPublicTracking: serviceOrdersGetPublicTracking,
+  getMyOrders: serviceOrdersGetMyOrders,
+  signOrder: serviceOrdersSignOrder,
+  updateStatus: serviceOrdersUpdateStatus,
+};
+
+export const documents = {
+  getRemissionNote: documentsGetRemissionNote,
+};
+
+export const payments = {
+  createPaymentSheet: paymentsCreatePaymentSheet,
+  createCustomerPortalSession: paymentsCreateCustomerPortalSession,
+  createInvoice: paymentsCreateInvoice,
+};
+
+export const reviews = {
+  submitReview: reviewsSubmitReview,
+  replyToReview: reviewsReplyToReview,
+};
+
+export const customers = {
+  linkByPhone: customersLinkByPhone,
+};

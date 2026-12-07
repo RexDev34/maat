@@ -5,9 +5,11 @@ import { useAuth } from '@/components/auth/AuthProvider';
 import { getActivePlan, PlanType } from '@/lib/subscriptions';
 import UpgradeModal from './UpgradeModal';
 import { motion } from 'framer-motion';
+import { useTranslation } from '@/context/LanguageContext';
 
 export default function UpgradeButton() {
   const { user } = useAuth();
+  const { t } = useTranslation();
   const [plan, setPlan] = useState<PlanType | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -30,13 +32,13 @@ export default function UpgradeButton() {
         <div className="absolute inset-0 bg-gradient-to-r from-primary/10 to-secondary/10 opacity-0 group-hover:opacity-100 transition-opacity"></div>
         <div className="relative z-10 flex flex-col items-start text-left">
           <span className="text-xs font-bold text-primary uppercase tracking-wider mb-1">
-            {plan === 'TRIAL' ? 'Trial Activo' : 'Plan Free'}
+            {plan === 'TRIAL' ? t('subscription.trialActive') : t('subscription.freePlan')}
           </span>
           <span className="text-sm text-foreground font-medium mb-2">
-            Desbloquea todo el potencial
+            {t('subscription.unlockPotential')}
           </span>
           <span className="text-xs text-primary font-medium flex items-center gap-1 group-hover:gap-2 transition-all">
-            Actualizar a Pro
+            {t('subscription.upgradeToProBtn')}
             <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
             </svg>

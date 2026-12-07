@@ -3,6 +3,7 @@ import { CALLABLE_OPTIONS } from "../shared/constants";
 import { paths } from "../shared/firestore";
 import { requireNonEmptyString } from "../security/validation";
 import {
+  fetchCachedPublicServices,
   sanitizePublicService,
   verifyToolContext,
 } from "./catalogHelpers";
@@ -24,7 +25,8 @@ export const checkServiceAvailability = onCall(CALLABLE_OPTIONS, async (request)
 
   if (serviceId) {
     const docSnap = await paths.services(businessId).doc(serviceId).get();
-    if (!docSnap.exists) {
+    const rawData = docSnap.exists ? docSnap.data() || {} : null;
+    if (!docSnap.exists || rawData?.isPublic === false) {
       return {
         found: false,
         isAvailable: false,
@@ -32,7 +34,7 @@ export const checkServiceAvailability = onCall(CALLABLE_OPTIONS, async (request)
         message: "El servicio consultado no se encuentra registrado en este negocio.",
       };
     }
-    const service = sanitizePublicService(docSnap.data() || {}, docSnap.id, currency);
+    const service = sanitizePublicService(rawData || {}, docSnap.id, currency);
     return {
       found: true,
       isAvailable: service.isAvailable,
@@ -42,14 +44,12 @@ export const checkServiceAvailability = onCall(CALLABLE_OPTIONS, async (request)
   }
 
   if (serviceName) {
-    const snap = await paths.services(businessId).limit(100).get();
+    const services = await fetchCachedPublicServices(businessId, currency);
     const lower = serviceName.toLowerCase();
-    const matches = snap.docs
-      .map((d) => sanitizePublicService(d.data(), d.id, currency))
-      .filter(
-        (s) =>
-          s.name.toLowerCase().includes(lower) || s.description.toLowerCase().includes(lower)
-      );
+    const matches = services.filter(
+      (s) =>
+        s.name.toLowerCase().includes(lower) || s.description.toLowerCase().includes(lower)
+    );
 
     return {
       found: matches.length > 0,

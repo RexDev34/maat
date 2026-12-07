@@ -3,14 +3,20 @@ import {
   AI_CHAT_LIMITS,
   AI_CHAT_PATHS,
   authorizeChatOperation,
+  buildAbuseWarningReply,
   buildBoundedConversationContext,
+  buildNaturalSmallTalkReply,
   canTransitionConversationStatus,
   checkAIQuotaEntitlement,
+  classifyCustomerMessageIntent,
   createDefaultAIConfig,
+  detectAbusiveLanguage,
   detectPromptInjection,
   estimateGeminiCostUsd,
   evaluateAIReplyCommit,
   evaluateControlTransition,
+  formatAssistantDisplayName,
+  hasPriorAbuseWarning,
   sanitizeChatMessageContent,
   searchProductsInCatalog,
   toPublicProductSummary,
@@ -562,6 +568,96 @@ describe('MAAT AI Chat, Human Intervention, Copilot & Security Domain Logic', ()
         valid: true,
         content: 'Hola mundo',
       });
+    });
+  });
+
+  describe('7. Natural Conversation Intent, Assistant Naming & Abuse Moderation', () => {
+    it('formats assistant display name using business name + Assistant', () => {
+      expect(formatAssistantDisplayName('Maat Services')).toBe('Maat Services Assistant');
+      expect(formatAssistantDisplayName('Maat Services Assistant')).toBe('Maat Services Assistant');
+      expect(formatAssistantDisplayName('  ')).toBe('Business Assistant');
+    });
+
+    it('classifies greetings and small talk without triggering catalog search', () => {
+      for (const msg of ['hola', 'hola hola', 'holaaa!', 'buenas tardes', 'Buenos días, qué tal?']) {
+        const intent = classifyCustomerMessageIntent(msg);
+        expect(intent.type).toBe('greeting');
+        expect(intent.shouldSearchCatalog).toBe(false);
+      }
+
+      expect(classifyCustomerMessageIntent('como estas?').type).toBe('how_are_you');
+      expect(classifyCustomerMessageIntent('como estas?').shouldSearchCatalog).toBe(false);
+
+      expect(classifyCustomerMessageIntent('muchas gracias').type).toBe('thanks');
+      expect(classifyCustomerMessageIntent('muchas gracias').shouldSearchCatalog).toBe(false);
+
+      expect(classifyCustomerMessageIntent('hasta luego').type).toBe('farewell');
+      expect(classifyCustomerMessageIntent('hasta luego').shouldSearchCatalog).toBe(false);
+
+      expect(classifyCustomerMessageIntent('Hola, soy Juan. Quisiera hacer una consulta.').type).toBe(
+        'identity_or_help'
+      );
+      expect(
+        classifyCustomerMessageIntent('Hola, soy Juan. Quisiera hacer una consulta.')
+          .shouldSearchCatalog
+      ).toBe(false);
+    });
+
+    it('triggers catalog or service searches only when product, service, or business keywords appear', () => {
+      const productIntent = classifyCustomerMessageIntent('hola, tienen pantalla de iPhone 13?');
+      expect(productIntent.type).toBe('product_query');
+      expect(productIntent.shouldSearchCatalog).toBe(true);
+      expect(productIntent.searchQuery).toContain('iphone');
+
+      const serviceIntent = classifyCustomerMessageIntent('hacen reparacion de celulares?');
+      expect(serviceIntent.type).toBe('service_query');
+      expect(serviceIntent.shouldSearchCatalog).toBe(true);
+
+      const infoIntent = classifyCustomerMessageIntent('cuál es su horario y dirección?');
+      expect(infoIntent.type).toBe('business_info');
+      expect(infoIntent.shouldSearchCatalog).toBe(true);
+
+      const directProductName = classifyCustomerMessageIntent('bateria samsung s23');
+      expect(directProductName.type).toBe('product_query');
+      expect(directProductName.shouldSearchCatalog).toBe(true);
+    });
+
+    it('detects abusive language without false positives and escalates on repeat offense', () => {
+      expect(detectAbusiveLanguage('eres un idiota').flagged).toBe(true);
+      expect(detectAbusiveLanguage('no sirves para nada pendejo').flagged).toBe(true);
+      expect(detectAbusiveLanguage('tienen computadora gamer?').flagged).toBe(false);
+      expect(detectAbusiveLanguage('pantalla iPhone 14').flagged).toBe(false);
+
+      const firstWarning = buildAbuseWarningReply({
+        businessName: 'Maat Services',
+        language: 'es',
+        isRepeatOffense: false,
+      });
+      expect(firstWarning.requestHumanHandoff).toBe(false);
+      expect(firstWarning.replyText.toLowerCase()).toContain('baneado permanentemente');
+
+      const alreadyWarned = hasPriorAbuseWarning([
+        { senderType: 'CUSTOMER', content: 'eres un idiota' },
+        { senderType: 'AI', content: firstWarning.replyText },
+      ]);
+      expect(alreadyWarned).toBe(true);
+
+      const repeatWarning = buildAbuseWarningReply({
+        businessName: 'Maat Services',
+        language: 'es',
+        isRepeatOffense: true,
+      });
+      expect(repeatWarning.requestHumanHandoff).toBe(true);
+      expect(repeatWarning.replyText.toLowerCase()).toContain('administrador');
+
+      const greetingReply = buildNaturalSmallTalkReply({
+        intentType: 'greeting',
+        businessName: 'Maat Services',
+        language: 'es',
+        customerMessage: 'hola hola',
+      });
+      expect(greetingReply).toContain('Maat Services');
+      expect(greetingReply).not.toContain('—');
     });
   });
 });

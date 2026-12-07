@@ -2,6 +2,7 @@ import { onCall } from "firebase-functions/v2/https";
 import { ChatNotificationEventType } from "../shared/types";
 import { CALLABLE_OPTIONS } from "../shared/constants";
 import { db, messaging, paths, Timestamp } from "../shared/firestore";
+import { getServerCached } from "../shared/cache";
 import { verifyAuthenticated } from "../security/authorization";
 import { requireNonEmptyString } from "../security/validation";
 import { invalidArgumentError } from "../shared/errors";
@@ -42,6 +43,34 @@ export const registerDeviceToken = onCall(CALLABLE_OPTIONS, async (request) => {
   return { registered: true, tokenId };
 });
 
+const ANONYMOUS_CUSTOMER_IDS = new Set(["anon", "anonymous", "guest", "public"]);
+
+function sanitizeNotifKey(raw: string): string {
+  return raw.trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 80);
+}
+
+function isDistinctCustomerId(customerId?: string | null): boolean {
+  if (typeof customerId !== "string") return false;
+  const trimmed = customerId.trim().toLowerCase();
+  return Boolean(trimmed) && !ANONYMOUS_CUSTOMER_IDS.has(trimmed);
+}
+
+function buildChatNotificationDocId(
+  eventType: ChatNotificationEventType,
+  conversationId: string,
+  customerId?: string | null
+): string | null {
+  if (eventType === "CHAT_NEW_CUSTOMER_MESSAGE") {
+    return isDistinctCustomerId(customerId)
+      ? `chat_msg_u_${sanitizeNotifKey(customerId!)}`
+      : `chat_msg_c_${sanitizeNotifKey(conversationId)}`;
+  }
+  if (eventType === "CHAT_HUMAN_ASSISTANCE_REQUESTED") {
+    return `chat_handoff_${sanitizeNotifKey(conversationId)}`;
+  }
+  return null;
+}
+
 /**
  * Dispatches in-app notification and FCM push notifications to target users.
  * Never includes private administrator copilot content in customer notifications.
@@ -54,6 +83,7 @@ export async function dispatchChatNotification(params: {
   body: string;
   targetAudience: "BUSINESS_STAFF" | "CUSTOMER" | "ASSIGNED_ADMIN";
   targetUserId?: string | null;
+  customerId?: string | null;
 }): Promise<void> {
   const {
     businessId,
@@ -63,27 +93,90 @@ export async function dispatchChatNotification(params: {
     body,
     targetAudience,
     targetUserId,
+    customerId,
   } = params;
 
   const safeBody = body.slice(0, 240);
 
   // 1. Write in-app notification for business staff dashboard when targeting staff or assigned admin
   if (targetAudience === "BUSINESS_STAFF" || targetAudience === "ASSIGNED_ADMIN") {
-    await paths.notifications(businessId).add({
-      businessId,
-      type: "SYSTEM",
-      eventType,
-      title,
-      message: safeBody,
-      isRead: false,
-      createdAt: Timestamp.now().toMillis(),
-      link: `/admin/chat?conversationId=${conversationId}`,
-      metadata: {
-        conversationId,
+    const dedupeDocId = buildChatNotificationDocId(eventType, conversationId, customerId);
+    const nowMs = Timestamp.now().toMillis();
+
+    if (dedupeDocId) {
+      const notifRef = paths.notifications(businessId).doc(dedupeDocId);
+      await db.runTransaction(async (tx) => {
+        const existingSnap = await tx.get(notifRef);
+        const existingData = existingSnap.exists ? existingSnap.data() : null;
+        const prevUnread =
+          existingData &&
+          existingData.isRead === false &&
+          typeof existingData.metadata?.unreadMessages === "number"
+            ? Number(existingData.metadata.unreadMessages)
+            : 0;
+
+        tx.set(notifRef, {
+          businessId,
+          type: "SYSTEM",
+          eventType,
+          title,
+          message: safeBody,
+          isRead: false,
+          createdAt: nowMs,
+          updatedAt: nowMs,
+          link: `/admin/chat?conversationId=${conversationId}`,
+          metadata: {
+            conversationId,
+            customerId: customerId || null,
+            eventType,
+            targetUserId: targetUserId || null,
+            unreadMessages: prevUnread + 1,
+          },
+        });
+      });
+
+      if (eventType === "CHAT_NEW_CUSTOMER_MESSAGE") {
+        try {
+          const legacySnap = await paths
+            .notifications(businessId)
+            .where("metadata.conversationId", "==", conversationId)
+            .limit(20)
+            .get();
+          const batch = db.batch();
+          let deletedCount = 0;
+          legacySnap.docs.forEach((docSnap) => {
+            if (docSnap.id === dedupeDocId) return;
+            const docData = docSnap.data();
+            const docEventType = docData?.eventType || docData?.metadata?.eventType;
+            if (docEventType === "CHAT_NEW_CUSTOMER_MESSAGE") {
+              batch.delete(docSnap.ref);
+              deletedCount++;
+            }
+          });
+          if (deletedCount > 0) {
+            await batch.commit();
+          }
+        } catch (cleanupErr) {
+          console.warn("Legacy chat notification cleanup warning:", cleanupErr);
+        }
+      }
+    } else {
+      await paths.notifications(businessId).add({
+        businessId,
+        type: "SYSTEM",
         eventType,
-        targetUserId: targetUserId || null,
-      },
-    });
+        title,
+        message: safeBody,
+        isRead: false,
+        createdAt: nowMs,
+        link: `/admin/chat?conversationId=${conversationId}`,
+        metadata: {
+          conversationId,
+          eventType,
+          targetUserId: targetUserId || null,
+        },
+      });
+    }
   }
 
   // 2. Collect FCM tokens for target recipient(s)
@@ -94,25 +187,42 @@ export async function dispatchChatNotification(params: {
       recipientUids.add(targetUserId);
     }
   } else if (targetAudience === "BUSINESS_STAFF") {
-    const [bizSnap, empSnap] = await Promise.all([
-      paths.business(businessId).get(),
-      paths.employees(businessId).get(),
-    ]);
-    if (bizSnap.exists && bizSnap.data()?.ownerId) {
-      recipientUids.add(String(bizSnap.data()?.ownerId));
-    }
-    empSnap.docs.forEach((d) => {
-      if (d.data().isActive !== false) {
-        recipientUids.add(d.id);
-      }
-    });
+    const staffUids = await getServerCached<string[]>(
+      `biz_staff_uids:${businessId}`,
+      async () => {
+        const uids = new Set<string>();
+        const [bizSnap, membersSnap] = await Promise.all([
+          paths.business(businessId).get(),
+          paths
+            .businessMembers()
+            .where("businessId", "==", businessId)
+            .where("status", "==", "active")
+            .get(),
+        ]);
+        if (bizSnap.exists && bizSnap.data()?.ownerId) {
+          uids.add(String(bizSnap.data()?.ownerId));
+        }
+        membersSnap.docs.forEach((d) => {
+          const uid = d.data().userId;
+          if (typeof uid === "string" && uid) {
+            uids.add(uid);
+          }
+        });
+        return Array.from(uids);
+      },
+      2 * 60_000
+    );
+    staffUids.forEach((uid) => recipientUids.add(uid));
   }
 
   if (recipientUids.size === 0) return;
 
+  const tokenSnaps = await Promise.all(
+    Array.from(recipientUids).map((uid) => paths.userDeviceTokens(uid).get())
+  );
+
   const tokens: string[] = [];
-  for (const uid of recipientUids) {
-    const tokenSnap = await paths.userDeviceTokens(uid).get();
+  for (const tokenSnap of tokenSnaps) {
     tokenSnap.docs.forEach((docSnap) => {
       const tokenData = docSnap.data();
       if (targetAudience === "CUSTOMER" && tokenData.appVariant !== "customer") {

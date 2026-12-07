@@ -12,9 +12,24 @@ import { recordAIUsageMetrics } from "../shared/usage";
 import { notFoundError } from "../shared/errors";
 import {
   fetchActiveKnowledge,
-  sanitizePublicProduct,
-  sanitizePublicService,
+  fetchCachedActiveProducts,
+  fetchCachedPublicServices,
+  getCachedBusinessMeta,
 } from "../business-tools/catalogHelpers";
+
+export async function verifyConversationExists(
+  businessId: string,
+  conversationId: string
+): Promise<AIConversation> {
+  const convSnap = await paths.conversation(businessId, conversationId).get();
+  if (!convSnap.exists) {
+    notFoundError("La conversacion solicitada no existe.");
+  }
+  return {
+    id: convSnap.id,
+    ...(convSnap.data() as Omit<AIConversation, "id">),
+  } as AIConversation;
+}
 
 export async function loadConversationContextForCopilot(
   businessId: string,
@@ -95,7 +110,9 @@ export async function persistCopilotExchange(params: {
       : `copilot_general_${params.adminId}`;
 
   const sessionRef = paths.adminSession(params.businessId, resolvedSessionId);
-  const sessionSnap = await sessionRef.get();
+  const defaultTitle = params.conversationId
+    ? `Copiloto - Conversacion ${params.conversationId.slice(-6)}`
+    : "Copiloto General";
 
   const session: AdminCopilotSession = {
     id: resolvedSessionId,
@@ -103,16 +120,10 @@ export async function persistCopilotExchange(params: {
     adminId: params.adminId,
     adminName: params.adminName,
     conversationId: params.conversationId || null,
-    title: sessionSnap.exists
-      ? String(sessionSnap.data()?.title || "Copiloto de Soporte")
-      : params.conversationId
-      ? `Copiloto - Conversacion ${params.conversationId.slice(-6)}`
-      : "Copiloto General",
-    createdAt: sessionSnap.exists ? sessionSnap.data()?.createdAt || now : now,
+    title: defaultTitle,
+    createdAt: now,
     updatedAt: now,
   };
-
-  await sessionRef.set(session, { merge: true });
 
   const adminMsgId = `cmsg_admin_${params.requestId}`;
   const copilotMsgId = `cmsg_ai_${params.requestId}`;
@@ -147,15 +158,30 @@ export async function persistCopilotExchange(params: {
       model,
       toolsUsed: params.toolsUsed || [],
       requestId: params.requestId,
-      conversationId: params.conversationId || undefined,
-      promptTokens: params.promptTokens,
-      completionTokens: params.completionTokens,
-      totalTokens: params.totalTokens,
+      ...(params.conversationId ? { conversationId: params.conversationId } : {}),
+      ...(typeof params.promptTokens === "number" ? { promptTokens: params.promptTokens } : {}),
+      ...(typeof params.completionTokens === "number"
+        ? { completionTokens: params.completionTokens }
+        : {}),
+      ...(typeof params.totalTokens === "number" ? { totalTokens: params.totalTokens } : {}),
     },
     createdAt: now,
   };
 
+  // Merge without rewriting createdAt if the session doc already exists (saves 1 read)
   await Promise.all([
+    sessionRef.set(
+      {
+        id: resolvedSessionId,
+        businessId: params.businessId,
+        adminId: params.adminId,
+        adminName: params.adminName,
+        conversationId: params.conversationId || null,
+        title: defaultTitle,
+        updatedAt: now,
+      },
+      { merge: true }
+    ),
     msgsColl.doc(adminMsgId).set(adminMessage),
     msgsColl.doc(copilotMsgId).set(copilotMessage),
     recordAIUsageMetrics({
@@ -174,25 +200,24 @@ export async function persistCopilotExchange(params: {
 
 export async function lookupRelevantCatalogContext(
   businessId: string,
-  textQuery: string
+  textQuery: string,
+  preloadedBusinessData?: Record<string, any>
 ) {
-  const [bizSnap, productsSnap, servicesSnap, knowledgeEntries] = await Promise.all([
-    paths.business(businessId).get(),
-    paths.products(businessId).limit(80).get(),
-    paths.services(businessId).limit(50).get(),
+  const bizData = await getCachedBusinessMeta(businessId, preloadedBusinessData);
+  const currency = String(bizData.settings?.currency || bizData.currency || "MXN");
+
+  const [products, services, knowledgeEntries] = await Promise.all([
+    fetchCachedActiveProducts(businessId, currency),
+    fetchCachedPublicServices(businessId, currency),
     fetchActiveKnowledge(businessId),
   ]);
 
-  const bizData = bizSnap.exists ? bizSnap.data() || {} : {};
-  const currency = String(bizData.settings?.currency || "MXN");
   const tokens = textQuery
     .toLowerCase()
     .split(/\s+/)
     .filter((t) => t.length >= 2);
 
-  const relevantProducts = productsSnap.docs
-    .filter((d) => d.data().isActive !== false)
-    .map((d) => sanitizePublicProduct(d.data(), d.id, currency))
+  const relevantProducts = products
     .filter((p) => {
       if (tokens.length === 0) return true;
       const text = `${p.name} ${p.sku} ${p.category} ${JSON.stringify(
@@ -202,10 +227,7 @@ export async function lookupRelevantCatalogContext(
     })
     .slice(0, 6);
 
-  const relevantServices = servicesSnap.docs
-    .map((d) => sanitizePublicService(d.data(), d.id, currency))
-    .filter((s) => s.isAvailable)
-    .slice(0, 5);
+  const relevantServices = services.slice(0, 5);
 
   return {
     businessName: String(bizData.name || "Negocio"),

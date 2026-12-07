@@ -8,6 +8,7 @@ import { hasPermission, Role } from '@/lib/rbac';
 import { useRouter } from 'next/navigation';
 import TransactionReceiptModal from '@/components/pos/TransactionReceiptModal';
 import { CustomSelect } from '@/components/ui/CustomSelect';
+import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
 import { useTranslation } from '@/context/LanguageContext';
 
 export default function TransactionsPage() {
@@ -29,7 +30,7 @@ export default function TransactionsPage() {
   useEffect(() => {
     if (!user) return;
     
-    if (!hasPermission(user.role as Role, 'VIEW_DASHBOARD') && user.role !== 'OWNER') {
+    if (!hasPermission(user.role as Role, 'VIEW_TRANSACTIONS') && user.role !== 'OWNER') {
       router.push('/admin/pos');
       return;
     }
@@ -101,7 +102,7 @@ export default function TransactionsPage() {
         </div>
       </div>
 
-      <div className="glass-panel p-6 rounded-3xl border border-white/5 space-y-6">
+      <div className="glass-panel p-4 sm:p-6 rounded-3xl border border-white/5 space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="relative">
             <svg className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -112,7 +113,7 @@ export default function TransactionsPage() {
               placeholder={t('transactions.searchPlaceholder')}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-input/80 border border-white/5 rounded-xl pl-12 pr-4 py-3 text-foreground focus:border-primary focus:ring-1 focus:ring-primary transition-all shadow-inner"
+              className="w-full bg-input/80 border border-white/10 rounded-xl pl-12 pr-4 py-3 text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all shadow-inner"
             />
           </div>
           
@@ -147,7 +148,7 @@ export default function TransactionsPage() {
           />
         </div>
 
-        <div className="overflow-x-auto custom-scrollbar">
+        <ScrollIndicatorArea direction="horizontal" fadeFromClass="from-[#101620]/90">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/10 text-text-secondary">
@@ -207,7 +208,7 @@ export default function TransactionsPage() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollIndicatorArea>
       </div>
 
       <TransactionReceiptModal

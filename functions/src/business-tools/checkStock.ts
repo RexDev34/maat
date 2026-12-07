@@ -3,6 +3,7 @@ import { CALLABLE_OPTIONS } from "../shared/constants";
 import { paths } from "../shared/firestore";
 import { requireNonEmptyString } from "../security/validation";
 import {
+  fetchCachedActiveProducts,
   sanitizePublicProduct,
   verifyToolContext,
 } from "./catalogHelpers";
@@ -24,7 +25,8 @@ export const checkStock = onCall(CALLABLE_OPTIONS, async (request) => {
 
   if (productId) {
     const docSnap = await paths.products(businessId).doc(productId).get();
-    if (!docSnap.exists) {
+    const rawProduct = docSnap.exists ? docSnap.data() || {} : null;
+    if (!docSnap.exists || rawProduct?.isActive === false) {
       return {
         found: false,
         inStock: false,
@@ -33,7 +35,7 @@ export const checkStock = onCall(CALLABLE_OPTIONS, async (request) => {
       };
     }
 
-    const summary = sanitizePublicProduct(docSnap.data() || {}, docSnap.id, currency);
+    const summary = sanitizePublicProduct(rawProduct || {}, docSnap.id, currency);
     return {
       found: true,
       productId: summary.productId,
@@ -46,28 +48,22 @@ export const checkStock = onCall(CALLABLE_OPTIONS, async (request) => {
   }
 
   if (queryText) {
-    const snap = await paths.products(businessId).limit(150).get();
+    const products = await fetchCachedActiveProducts(businessId, currency);
     const lower = queryText.toLowerCase();
-    const matches = snap.docs
-      .filter((d) => {
-        const p = d.data();
-        return (
-          p.isActive !== false &&
-          (String(p.name || "").toLowerCase().includes(lower) ||
-            String(p.sku || "").toLowerCase().includes(lower))
-        );
-      })
+    const matches = products
+      .filter(
+        (s) =>
+          s.name.toLowerCase().includes(lower) ||
+          s.sku.toLowerCase().includes(lower)
+      )
       .slice(0, 5)
-      .map((d) => {
-        const s = sanitizePublicProduct(d.data(), d.id, currency);
-        return {
-          productId: s.productId,
-          name: s.name,
-          sku: s.sku,
-          inStock: s.inStock,
-          availableQuantity: s.availableQuantity,
-        };
-      });
+      .map((s) => ({
+        productId: s.productId,
+        name: s.name,
+        sku: s.sku,
+        inStock: s.inStock,
+        availableQuantity: s.availableQuantity,
+      }));
 
     return {
       found: matches.length > 0,

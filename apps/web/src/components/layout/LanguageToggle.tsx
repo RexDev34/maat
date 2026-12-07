@@ -24,7 +24,7 @@ export function LanguageToggle({ className = '', variant = 'pill' }: LanguageTog
         title={isSpanish ? "Switch to English" : "Cambiar a Español"}
         aria-label="Change language / Cambiar idioma"
       >
-        <span className="text-sm leading-none shrink-0">{isSpanish ? '🇪🇸' : '🇺🇸'}</span>
+        <span className="text-sm leading-none shrink-0">{isSpanish ? '🇲🇽' : '🇺🇸'}</span>
         <span className="uppercase tracking-wider font-mono text-[11px] w-5 text-center">{language}</span>
       </button>
     );
@@ -60,27 +60,27 @@ export function LanguageToggle({ className = '', variant = 'pill' }: LanguageTog
   // Pill variant: Segmented switch with ES / EN of fixed dimensions
   return (
     <div
-      className={`inline-flex items-center p-0.5 rounded-xl bg-black/40 border border-white/10 shadow-inner shrink-0 select-none ${className}`}
+      className={`inline-flex items-center justify-center w-[118px] h-8 p-0.5 rounded-xl bg-black/40 border border-white/10 shadow-inner shrink-0 select-none ${className}`}
       role="group"
       aria-label="Language selection"
     >
       <button
         type="button"
         onClick={() => setLanguage('es')}
-        className={`w-14 h-7 rounded-lg text-xs font-bold tracking-wide transition-all flex items-center justify-center gap-1.5 shrink-0 ${
+        className={`w-14 h-7 rounded-lg text-xs font-bold tracking-wide transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer ${
           isSpanish
             ? 'bg-gradient-to-r from-primary to-accent text-black shadow-sm'
             : 'text-text-secondary hover:text-foreground hover:bg-white/5'
         }`}
         aria-pressed={isSpanish}
       >
-        <span className="text-xs shrink-0">🇪🇸</span>
+        <span className="text-xs shrink-0">🇲🇽</span>
         <span className="text-[11px] w-5 text-center shrink-0">ES</span>
       </button>
       <button
         type="button"
         onClick={() => setLanguage('en')}
-        className={`w-14 h-7 rounded-lg text-xs font-bold tracking-wide transition-all flex items-center justify-center gap-1.5 shrink-0 ${
+        className={`w-14 h-7 rounded-lg text-xs font-bold tracking-wide transition-all flex items-center justify-center gap-1.5 shrink-0 cursor-pointer ${
           !isSpanish
             ? 'bg-gradient-to-r from-primary to-accent text-black shadow-sm'
             : 'text-text-secondary hover:text-foreground hover:bg-white/5'

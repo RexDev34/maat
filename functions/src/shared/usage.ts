@@ -1,5 +1,5 @@
 import { SupportedGeminiModel } from "./types";
-import { db, FieldValue, getCurrentMonthPeriodKey, paths } from "./firestore";
+import { FieldValue, getCurrentMonthPeriodKey, paths } from "./firestore";
 
 export function estimateCostUsd(
   model: SupportedGeminiModel,
@@ -53,67 +53,48 @@ export async function recordAIUsageMetrics(params: {
       ? Math.max(0, params.totalTokens)
       : promptTokens + completionTokens;
   const costDelta = estimateCostUsd(modelKey, promptTokens, completionTokens);
+  const latencyDelta = params.latencyMs ? Math.max(0, params.latencyMs) : 0;
+  const modelRequestsDelta = (params.aiReplyCount || 0) + (params.copilotRequestCount || 0);
 
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(usageRef);
-    const existing = snap.exists ? snap.data() || {} : {};
-    const byModel = existing.byModel || {};
-    const existingModel = byModel[modelKey] || {
-      requests: 0,
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      estimatedCostUsd: 0,
-    };
+  const payload: Record<string, unknown> = {
+    id: period,
+    businessId: params.businessId,
+    period,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
 
-    const modelRequestsDelta = (params.aiReplyCount || 0) + (params.copilotRequestCount || 0);
-    if (modelRequestsDelta > 0 || totalTokens > 0) {
-      byModel[modelKey] = {
-        requests: (existingModel.requests || 0) + modelRequestsDelta,
-        promptTokens: (existingModel.promptTokens || 0) + promptTokens,
-        completionTokens: (existingModel.completionTokens || 0) + completionTokens,
-        totalTokens: (existingModel.totalTokens || 0) + totalTokens,
-        estimatedCostUsd:
-          Math.round(((existingModel.estimatedCostUsd || 0) + costDelta) * 1_000_000) / 1_000_000,
-      };
+  const counterDeltas: Array<[string, number]> = [
+    ["totalConversations", params.newConversation ? 1 : 0],
+    ["humanTakeoverCount", params.humanTakeoverCount || 0],
+    ["totalCustomerMessages", params.customerMessageCount || 0],
+    ["totalAiReplies", params.aiReplyCount || 0],
+    ["totalAdminReplies", params.adminReplyCount || 0],
+    ["totalCopilotRequests", params.copilotRequestCount || 0],
+    ["toolExecutionCount", params.toolExecutionCount || 0],
+    ["unansweredQuestionsCount", params.unansweredCount || 0],
+    ["totalResponseTimeMs", latencyDelta],
+    ["responseCountForAvg", latencyDelta > 0 ? 1 : 0],
+    ["promptTokens", promptTokens],
+    ["completionTokens", completionTokens],
+    ["totalTokens", totalTokens],
+    ["estimatedCostUsd", costDelta],
+  ];
+
+  for (const [field, delta] of counterDeltas) {
+    if (delta > 0) {
+      payload[field] = FieldValue.increment(delta);
     }
+  }
 
-    tx.set(
-      usageRef,
-      {
-        id: period,
-        businessId: params.businessId,
-        period,
-        totalConversations: (existing.totalConversations || 0) + (params.newConversation ? 1 : 0),
-        activeConversations: existing.activeConversations || 0,
-        aiManagedConversations: existing.aiManagedConversations || 0,
-        humanManagedConversations: existing.humanManagedConversations || 0,
-        aiAssistedConversations: existing.aiAssistedConversations || 0,
-        humanTakeoverCount:
-          (existing.humanTakeoverCount || 0) + (params.humanTakeoverCount || 0),
-        totalCustomerMessages:
-          (existing.totalCustomerMessages || 0) + (params.customerMessageCount || 0),
-        totalAiReplies: (existing.totalAiReplies || 0) + (params.aiReplyCount || 0),
-        totalAdminReplies: (existing.totalAdminReplies || 0) + (params.adminReplyCount || 0),
-        totalCopilotRequests:
-          (existing.totalCopilotRequests || 0) + (params.copilotRequestCount || 0),
-        toolExecutionCount:
-          (existing.toolExecutionCount || 0) + (params.toolExecutionCount || 0),
-        unansweredQuestionsCount:
-          (existing.unansweredQuestionsCount || 0) + (params.unansweredCount || 0),
-        totalResponseTimeMs:
-          (existing.totalResponseTimeMs || 0) + (params.latencyMs ? Math.max(0, params.latencyMs) : 0),
-        responseCountForAvg:
-          (existing.responseCountForAvg || 0) + (params.latencyMs ? 1 : 0),
-        promptTokens: (existing.promptTokens || 0) + promptTokens,
-        completionTokens: (existing.completionTokens || 0) + completionTokens,
-        totalTokens: (existing.totalTokens || 0) + totalTokens,
-        estimatedCostUsd:
-          Math.round(((existing.estimatedCostUsd || 0) + costDelta) * 1_000_000) / 1_000_000,
-        byModel,
-        updatedAt: FieldValue.serverTimestamp(),
-      },
-      { merge: true }
-    );
-  });
+  if (modelRequestsDelta > 0 || totalTokens > 0 || costDelta > 0) {
+    const modelUpdate: Record<string, unknown> = {};
+    if (modelRequestsDelta > 0) modelUpdate.requests = FieldValue.increment(modelRequestsDelta);
+    if (promptTokens > 0) modelUpdate.promptTokens = FieldValue.increment(promptTokens);
+    if (completionTokens > 0) modelUpdate.completionTokens = FieldValue.increment(completionTokens);
+    if (totalTokens > 0) modelUpdate.totalTokens = FieldValue.increment(totalTokens);
+    if (costDelta > 0) modelUpdate.estimatedCostUsd = FieldValue.increment(costDelta);
+    payload.byModel = { [modelKey]: modelUpdate };
+  }
+
+  await usageRef.set(payload, { merge: true });
 }

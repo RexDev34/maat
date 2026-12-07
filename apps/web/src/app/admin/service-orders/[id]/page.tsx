@@ -37,6 +37,7 @@ import { useAlertModal } from '@/context/AlertModalContext';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { OrderPickupNotificationModal } from '@/components/services/OrderPickupNotificationModal';
 import { TermsAndPoliciesModal } from '@/components/legal/TermsAndPoliciesModal';
+import { ServiceOrderTicketModal } from '@/components/tickets/ServiceOrderTicketModal';
 
 export default function ServiceOrderDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -61,6 +62,7 @@ export default function ServiceOrderDetailPage() {
   const [isWhatsAppModalOpen, setIsWhatsAppModalOpen] = useState(false);
   const [isPickupNoticeModalOpen, setIsPickupNoticeModalOpen] = useState(false);
   const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
+  const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
 
   // Form states inside modals
   const [selectedProductId, setSelectedProductId] = useState('');
@@ -79,29 +81,20 @@ export default function ServiceOrderDetailPage() {
     setLoading(true);
     setError(null);
     try {
-      const orderData = await getServiceOrderById(user.currentBusinessId, id);
+      const bid = user.currentBusinessId;
+      const [orderData, emps, finData] = await Promise.all([
+        getServiceOrderById(bid, id),
+        getEmployees(bid),
+        isOwnerOrAdmin ? getOrderFinancials(bid, id, user.role || '').catch(() => null) : Promise.resolve(null),
+      ]);
       if (!orderData) {
         setError('La orden de servicio no existe.');
         return;
       }
       setOrder(orderData);
-
-      // Load products and staff
-      const [prods, emps] = await Promise.all([
-        getProducts(user.currentBusinessId),
-        getEmployees(user.currentBusinessId),
-      ]);
-      setProducts(prods);
       setEmployees(emps);
-
-      // Load financials if authorized
-      if (isOwnerOrAdmin) {
-        try {
-          const finData = await getOrderFinancials(user.currentBusinessId, id, user.role || '');
-          setFinancials(finData);
-        } catch {
-          // Non-critical, ignore
-        }
+      if (finData) {
+        setFinancials(finData);
       }
     } catch (err: any) {
       console.error('Error fetching order details:', err);
@@ -114,6 +107,13 @@ export default function ServiceOrderDetailPage() {
   useEffect(() => {
     loadOrderData();
   }, [user?.currentBusinessId, id]);
+
+  useEffect(() => {
+    if (!isPartModalOpen || !user?.currentBusinessId || products.length > 0) return;
+    getProducts(user.currentBusinessId)
+      .then(setProducts)
+      .catch(() => {});
+  }, [isPartModalOpen, user?.currentBusinessId, products.length]);
 
   if (loading) {
     return (
@@ -412,9 +412,9 @@ export default function ServiceOrderDetailPage() {
 
     const waLink = generateWhatsAppLink(order.customerPhone, message);
 
-    // Open link in new tab
+    // Open link in new tab safely
     if (typeof window !== 'undefined') {
-      window.open(waLink, '_blank');
+      window.open(waLink, '_blank', 'noopener,noreferrer');
     }
 
     // Record in immutable history
@@ -478,17 +478,41 @@ export default function ServiceOrderDetailPage() {
           </button>
         </div>
 
+        {/* Thermal Ticket Print Button */}
+        <button
+          type="button"
+          onClick={() => setIsTicketModalOpen(true)}
+          className="px-3.5 py-2 rounded-xl text-xs font-semibold text-background bg-primary hover:bg-primary/90 transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+          title="Ver e imprimir ticket térmico de Nota de Servicio"
+        >
+          <svg aria-hidden="true" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+          </svg>
+          Imprimir Ticket
+        </button>
+
         {/* PDF Download Button */}
         <button
           onClick={async () => {
             try {
               const token = await auth.currentUser?.getIdToken();
-              const url = token
-                ? `/api/service-orders/${order.id}/pdf?businessId=${order.businessId}&token=${encodeURIComponent(token)}`
-                : `/api/service-orders/${order.id}/pdf?businessId=${order.businessId}`;
-              window.open(url, '_blank');
+              if (!token) return;
+              const url = `/api/service-orders/${encodeURIComponent(order.id)}/pdf?businessId=${encodeURIComponent(order.businessId)}`;
+              const res = await fetch(url, {
+                method: 'GET',
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                },
+              });
+              if (!res.ok) {
+                throw new Error('No fue posible descargar el PDF.');
+              }
+              const blob = await res.blob();
+              const objectUrl = URL.createObjectURL(blob);
+              window.open(objectUrl, '_blank', 'noopener,noreferrer');
+              setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
             } catch (err) {
-              console.error('Error generating PDF URL:', err);
+              console.error('Error generating PDF:', err);
             }
           }}
           className="px-3.5 py-2 rounded-xl text-xs font-medium text-foreground bg-white/5 hover:bg-white/10 border border-border transition flex items-center gap-1.5 shadow-sm cursor-pointer"
@@ -1009,11 +1033,11 @@ export default function ServiceOrderDetailPage() {
               <div className="pt-1">
                 {order.consentWhatsApp ? (
                   <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-medium">
-                    ✓ Consentimiento WhatsApp activo
+                    ✓ Notificaciones automáticas activas (WhatsApp, Chat y App)
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-[11px] text-text-secondary">
-                    Sin consentimiento de WhatsApp
+                    Sin consentimiento de notificaciones
                   </span>
                 )}
               </div>
@@ -1124,7 +1148,7 @@ export default function ServiceOrderDetailPage() {
       {/* MODAL: AGREGAR PIEZA DE INVENTARIO */}
       {isPartModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border p-6 rounded-2xl max-w-md w-full space-y-4">
+          <div className="bg-card border border-border p-5 sm:p-6 rounded-2xl max-w-md w-full space-y-4 max-h-[90dvh] overflow-y-auto custom-scrollbar">
             <h3 className="text-lg font-heading font-semibold text-foreground">
               Agregar Pieza de Inventario
             </h3>
@@ -1194,7 +1218,7 @@ export default function ServiceOrderDetailPage() {
       {/* MODAL: REGISTRAR ABONO */}
       {isPaymentModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border p-6 rounded-2xl max-w-md w-full space-y-4">
+          <div className="bg-card border border-border p-5 sm:p-6 rounded-2xl max-w-md w-full space-y-4 max-h-[90dvh] overflow-y-auto custom-scrollbar">
             <h3 className="text-lg font-heading font-semibold text-foreground">
               Registrar Abono
             </h3>
@@ -1279,7 +1303,7 @@ export default function ServiceOrderDetailPage() {
       {/* MODAL: AVISO ASISTIDO WHATSAPP */}
       {isWhatsAppModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border p-6 rounded-2xl max-w-md w-full space-y-4">
+          <div className="bg-card border border-border p-5 sm:p-6 rounded-2xl max-w-md w-full space-y-4 max-h-[90dvh] overflow-y-auto custom-scrollbar">
             <h3 className="text-lg font-heading font-semibold text-foreground flex items-center gap-2">
               <span className="text-emerald-400">Aviso por WhatsApp</span>
             </h3>
@@ -1343,7 +1367,7 @@ export default function ServiceOrderDetailPage() {
       {/* MODAL: CANCELACIÓN DE ORDEN */}
       {isCancelModalOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-rose-500/40 p-6 rounded-2xl max-w-md w-full space-y-4">
+          <div className="bg-card border border-rose-500/40 p-5 sm:p-6 rounded-2xl max-w-md w-full space-y-4 max-h-[90dvh] overflow-y-auto custom-scrollbar">
             <h3 className="text-lg font-heading font-semibold text-rose-400">
               Cancelar Orden de Servicio
             </h3>
@@ -1362,7 +1386,7 @@ export default function ServiceOrderDetailPage() {
                   value={cancelReason}
                   onChange={(e) => setCancelReason(e.target.value)}
                   placeholder="Ej. El cliente decidió no reparar, costo de refacción inviable, etc."
-                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-foreground text-xs focus:outline-none focus:border-rose-400"
+                  className="w-full px-3 py-2 bg-background border border-border rounded-xl text-foreground text-xs focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all"
                 />
               </div>
 
@@ -1417,6 +1441,18 @@ export default function ServiceOrderDetailPage() {
         isOpen={isTermsModalOpen}
         onClose={() => setIsTermsModalOpen(false)}
         initialSectionId="abandonment-clause"
+      />
+
+      {/* MODAL: TICKET TÉRMICO NOTA DE SERVICIO */}
+      <ServiceOrderTicketModal
+        isOpen={isTicketModalOpen}
+        onClose={() => setIsTicketModalOpen(false)}
+        order={order}
+        businessName={
+          user?.memberships?.find((m) => m.businessId === order.businessId)?.businessName ||
+          user?.memberships?.[0]?.businessName ||
+          'MAAT'
+        }
       />
     </div>
   );

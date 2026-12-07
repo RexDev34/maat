@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useTranslation } from '@/context/LanguageContext';
 import { calculatePickupWaitingPeriod } from '@maat/core';
 import { OrderPickupNotificationModal } from '@/components/services/OrderPickupNotificationModal';
+import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
 
 export default function ServiceOrdersPage() {
   const { user } = useAuth();
@@ -152,7 +153,7 @@ export default function ServiceOrdersPage() {
   };
 
   return (
-    <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 md:p-8 max-w-7xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
@@ -165,7 +166,7 @@ export default function ServiceOrdersPage() {
         </div>
         <Link
           href="/admin/service-orders/new"
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-medium text-black bg-primary hover:bg-primary/90 transition shadow-lg shadow-primary/20"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-medium text-black bg-primary hover:bg-primary/90 transition shadow-lg shadow-primary/20"
         >
           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -174,8 +175,12 @@ export default function ServiceOrdersPage() {
         </Link>
       </div>
 
-      {/* Status Bar Filter Pills */}
-      <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
+      {/* Status Bar Filter Pills with subtle horizontal scroll cue */}
+      <ScrollIndicatorArea
+        direction="horizontal"
+        contentClassName="flex gap-2 pb-2"
+        fadeFromClass="from-[#0B0E14]/90"
+      >
         {statusFilters.map((f) => {
           const count = statusCounts[f.key] || 0;
           const isActive = statusFilter === f.key;
@@ -183,7 +188,7 @@ export default function ServiceOrdersPage() {
             <button
               key={f.key}
               onClick={() => setStatusFilter(f.key)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm whitespace-nowrap transition border ${
+              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm whitespace-nowrap shrink-0 transition border cursor-pointer ${
                 isActive
                   ? 'bg-primary/10 border-primary text-primary font-medium shadow-sm shadow-primary/10'
                   : 'bg-card border-border text-text-secondary hover:text-foreground hover:border-border/80'
@@ -200,7 +205,7 @@ export default function ServiceOrdersPage() {
             </button>
           );
         })}
-      </div>
+      </ScrollIndicatorArea>
 
       {/* Search Bar */}
       <div className="relative">
@@ -222,7 +227,7 @@ export default function ServiceOrdersPage() {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder={t('serviceOrders.searchPlaceholder')}
-          className="w-full pl-11 pr-4 py-3 bg-card border border-border rounded-xl text-foreground placeholder:text-text-secondary/50 focus:outline-none focus:border-primary transition text-sm"
+          className="w-full pl-11 pr-4 py-3 bg-card border border-border rounded-xl text-foreground placeholder:text-text-secondary/50 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all text-sm"
         />
         {search && (
           <button
@@ -373,7 +378,7 @@ export default function ServiceOrdersPage() {
                   </div>
 
                   {/* Right: Financials and Action */}
-                  <div className="flex items-center justify-between md:justify-end gap-6 pt-3 md:pt-0 border-t md:border-t-0 border-border/50">
+                  <div className="flex flex-wrap items-center justify-between md:justify-end gap-3 sm:gap-6 pt-3 md:pt-0 border-t md:border-t-0 border-border/50">
                     <div className="text-right">
                       <div className="text-sm font-semibold text-foreground font-mono">
                         ${order.totalQuoted?.toFixed(2)}

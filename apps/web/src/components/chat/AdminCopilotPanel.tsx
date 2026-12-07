@@ -8,7 +8,7 @@ import {
 } from "@maat/types";
 import {
   executePrivateAdminCopilotAction,
-  subscribeToCopilotMessages,
+  getCopilotMessages,
 } from "@/lib/ai-chat";
 import { useTranslation } from "@/context/LanguageContext";
 
@@ -49,26 +49,27 @@ export function AdminCopilotPanel({
       return;
     }
 
+    let active = true;
     setLoadingHistory(true);
     setErrorMsg(null);
 
-    const unsubscribe = subscribeToCopilotMessages(
-      businessId,
-      sessionId,
-      (msgs) => {
-        setCopilotMessages(msgs);
-        setLoadingHistory(false);
-      },
-      (err) => {
-        setErrorMsg(
-          err.message ||
-            t("chat.copilotLoadError")
-        );
-        setLoadingHistory(false);
-      }
-    );
+    getCopilotMessages(businessId, sessionId)
+      .then((msgs) => {
+        if (active) {
+          setCopilotMessages(msgs);
+          setLoadingHistory(false);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setErrorMsg(err?.message || t("chat.copilotLoadError"));
+          setLoadingHistory(false);
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      active = false;
+    };
   }, [businessId, sessionId, t]);
 
   const handleRunAction = async (
@@ -80,7 +81,7 @@ export function AdminCopilotPanel({
     setErrorMsg(null);
 
     try {
-      await executePrivateAdminCopilotAction({
+      const result = await executePrivateAdminCopilotAction({
         businessId,
         businessName,
         conversation,
@@ -89,6 +90,13 @@ export function AdminCopilotPanel({
         adminName,
         actionType,
         customPrompt: promptOverride,
+      });
+      setCopilotMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        const next = [...prev];
+        if (!seen.has(result.adminMessage.id)) next.push(result.adminMessage);
+        if (!seen.has(result.copilotMessage.id)) next.push(result.copilotMessage);
+        return next;
       });
       if (actionType === "custom_prompt") {
         setCustomPrompt("");
@@ -132,7 +140,7 @@ export function AdminCopilotPanel({
   }
 
   return (
-    <div className="h-full flex flex-col bg-card/80 border-l border-white/10">
+    <div className="h-full flex flex-col bg-card/80">
       <div className="p-4 border-b border-white/10 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">

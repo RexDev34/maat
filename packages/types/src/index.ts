@@ -225,6 +225,7 @@ export interface ServiceOrder {
   publicTrackingToken: string;
   publicTrackingTokenCreatedAt: any;
   warrantyDays: number;        // Por defecto 30 días
+  estimatedDeliveryAt?: any;   // Fecha estimada de entrega
   readyAt?: any;               // Fecha en que la orden pasó a LISTO (inicia plazo de 30 días para recoger)
   deliveredAt?: any;
   warrantyEndsAt?: any;

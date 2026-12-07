@@ -6,15 +6,94 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    // Isolated per-business files (receipts, service order pdfs, logos, attachments)
-    match /businesses/{businessId}/{allPaths=**} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated() &&
-        request.resource.size < 15 * 1024 * 1024 &&
-        request.resource.contentType.matches('image/.*|application/pdf|text/.*');
+    function isSafeImage() {
+      return request.resource != null &&
+        request.resource.contentType != null &&
+        request.resource.contentType.matches('image/(png|jpeg|jpg|webp|gif|avif)');
     }
 
-    // Default deny for any paths outside standard namespaces
+    function isSafeDocument() {
+      return request.resource != null &&
+        request.resource.contentType != null &&
+        request.resource.contentType.matches('image/(png|jpeg|jpg|webp|gif|avif)|application/pdf');
+    }
+
+    // Multi-tenant authorization backed by Cloud Firestore membership records.
+    // Cloud Storage cross-service rules allow at most 2 Firestore document reads per evaluation
+    // and require roles/firebaserules.firestoreServiceAgent on the Storage service agent.
+    function isBusinessMember(businessId) {
+      return isAuthenticated() && (
+        (firestore.exists(/databases/(default)/documents/businesses/$(businessId)) &&
+         firestore.get(/databases/(default)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid) ||
+        (firestore.exists(/databases/(default)/documents/businessMembers/$(businessId + '_' + request.auth.uid)) &&
+         firestore.get(/databases/(default)/documents/businessMembers/$(businessId + '_' + request.auth.uid)).data.status == 'active')
+      );
+    }
+
+    // Public business branding assets (logos, banners) — public read, member-only safe image write
+    match /businesses/{businessId}/assets/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isBusinessMember(businessId) &&
+        request.resource.size < 10 * 1024 * 1024 &&
+        isSafeImage();
+      allow delete: if isBusinessMember(businessId);
+    }
+
+    // Public product catalog images — public read, member-only safe image write
+    match /businesses/{businessId}/products/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isBusinessMember(businessId) &&
+        request.resource.size < 10 * 1024 * 1024 &&
+        isSafeImage();
+      allow delete: if isBusinessMember(businessId);
+    }
+
+    // Public service catalog images — public read, member-only safe image/PDF write
+    match /businesses/{businessId}/services/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isBusinessMember(businessId) &&
+        request.resource.size < 15 * 1024 * 1024 &&
+        isSafeDocument();
+      allow delete: if isBusinessMember(businessId);
+    }
+
+    // Private receipts, remission PDFs, and order attachments — strictly member-only
+    match /businesses/{businessId}/receipts/{allPaths=**} {
+      allow read: if isBusinessMember(businessId);
+      allow create, update: if isBusinessMember(businessId) &&
+        request.resource.size < 15 * 1024 * 1024 &&
+        isSafeDocument();
+      allow delete: if isBusinessMember(businessId);
+    }
+
+    match /businesses/{businessId}/serviceOrders/{allPaths=**} {
+      allow read: if isBusinessMember(businessId);
+      allow create, update: if isBusinessMember(businessId) &&
+        request.resource.size < 15 * 1024 * 1024 &&
+        isSafeDocument();
+      allow delete: if isBusinessMember(businessId);
+    }
+
+    // General isolated business documents — strictly member-only
+    match /businesses/{businessId}/{allPaths=**} {
+      allow read: if isBusinessMember(businessId);
+      allow create, update: if isBusinessMember(businessId) &&
+        request.resource.size < 15 * 1024 * 1024 &&
+        isSafeDocument();
+      allow delete: if isBusinessMember(businessId);
+    }
+
+    // User personal profile avatars — owner-only write, safe raster images only
+    match /users/{userId}/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() &&
+        request.auth.uid == userId &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        isSafeImage();
+      allow delete: if isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Default deny for all unmapped paths
     match /{allOtherPaths=**} {
       allow read, write: if false;
     }

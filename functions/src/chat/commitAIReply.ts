@@ -61,16 +61,26 @@ export const commitAIReply = onCall(
     const msgId = `msg_ai_${requestId}`;
     const msgRef = paths.messages(businessId, conversationId).doc(msgId);
     const aiConfigRef = paths.aiConfig(businessId);
+    const businessRef = paths.business(businessId);
 
     let committedNew = false;
     let handoffActivated = false;
+    let assistantDisplayName = "Business Assistant";
 
     const txResult = await db.runTransaction(async (tx): Promise<CommitAIReplyResponse> => {
-      const [convSnap, existingMsgSnap, aiConfigSnap] = await Promise.all([
+      const [convSnap, existingMsgSnap, aiConfigSnap, businessSnap] = await Promise.all([
         tx.get(convRef),
         tx.get(msgRef),
         tx.get(aiConfigRef),
+        tx.get(businessRef),
       ]);
+
+      const rawBizName = String(businessSnap.data()?.name || "").trim();
+      assistantDisplayName = rawBizName
+        ? /\bassistant$/i.test(rawBizName)
+          ? rawBizName
+          : `${rawBizName} Assistant`
+        : "Business Assistant";
 
       if (!convSnap.exists) {
         notFoundError("Conversación no encontrada.");
@@ -109,6 +119,18 @@ export const commitAIReply = onCall(
         conv.controlMode === "HUMAN_ACTIVE" ||
         (aiConfig && aiConfig.enabled === false)
       ) {
+        return {
+          committed: false,
+          modeResult: "REJECTED_CONTROL_MODE",
+          currentControlVersion: conv.controlVersion,
+          currentControlMode: conv.controlMode,
+        };
+      }
+
+      // Guard against customer-side AI message forgery / unsolicited AI spam:
+      // non-staff callers can only commit an AI reply when the last turn in the
+      // conversation is an unanswered CUSTOMER message.
+      if (!access.isBusinessStaff && conv.lastMessageSenderType !== "CUSTOMER") {
         return {
           committed: false,
           modeResult: "REJECTED_CONTROL_MODE",
@@ -156,12 +178,36 @@ export const commitAIReply = onCall(
         ? "open"
         : conv.status;
 
+      const safeHandoffReason =
+        typeof data.handoffReason === "string" && data.handoffReason.trim().length > 0
+          ? data.handoffReason.trim().slice(0, 300)
+          : undefined;
+
+      // Clamp client-reported token/latency telemetry to prevent analytics/billing poisoning
+      const estimatedCompletionTokens = Math.max(1, Math.ceil(content.length / 4));
+      const safePromptTokens =
+        typeof data.promptTokens === "number" && Number.isFinite(data.promptTokens)
+          ? Math.max(0, Math.min(32_000, Math.floor(data.promptTokens)))
+          : undefined;
+      const safeCompletionTokens =
+        typeof data.completionTokens === "number" && Number.isFinite(data.completionTokens)
+          ? Math.max(1, Math.min(8_192, Math.floor(data.completionTokens)))
+          : estimatedCompletionTokens;
+      const safeTotalTokens =
+        safePromptTokens != null
+          ? safePromptTokens + safeCompletionTokens
+          : safeCompletionTokens;
+      const safeLatencyMs =
+        typeof data.latencyMs === "number" && Number.isFinite(data.latencyMs)
+          ? Math.max(0, Math.min(120_000, Math.floor(data.latencyMs)))
+          : undefined;
+
       const aiMessage: AIMessage = {
         id: msgId,
         conversationId,
         businessId,
-        senderId: "gemini-assistant",
-        senderName: "Asistente IA",
+        senderId: "business-assistant",
+        senderName: assistantDisplayName,
         senderType: "AI",
         content,
         contentType: shouldEscalate ? "handoff_request" : "text",
@@ -172,13 +218,12 @@ export const commitAIReply = onCall(
           toolsUsed,
           requestId,
           controlVersion: conv.controlVersion,
-          promptTokens: typeof data.promptTokens === "number" ? data.promptTokens : undefined,
-          completionTokens:
-            typeof data.completionTokens === "number" ? data.completionTokens : undefined,
-          totalTokens: typeof data.totalTokens === "number" ? data.totalTokens : undefined,
-          latencyMs: typeof data.latencyMs === "number" ? data.latencyMs : undefined,
           handoffTriggered: shouldEscalate,
-          handoffReason: data.handoffReason || undefined,
+          ...(safePromptTokens != null ? { promptTokens: safePromptTokens } : {}),
+          completionTokens: safeCompletionTokens,
+          totalTokens: safeTotalTokens,
+          ...(safeLatencyMs != null ? { latencyMs: safeLatencyMs } : {}),
+          ...(safeHandoffReason ? { handoffReason: safeHandoffReason } : {}),
         },
         replyTo: null,
         requestId,
@@ -201,7 +246,7 @@ export const commitAIReply = onCall(
       if (shouldEscalate) {
         handoffActivated = true;
         convUpdates.handoffReason =
-          data.handoffReason || "El asistente solicito la intervencion de un especialista humano.";
+          safeHandoffReason || "El asistente solicito la intervencion de un especialista humano.";
         convUpdates.handoffRequestedAt = now;
 
         const sysMsgId = `msg_sys_handoff_${requestId}`;
@@ -240,6 +285,26 @@ export const commitAIReply = onCall(
     });
 
     if (committedNew) {
+      const estimatedCompletion = Math.max(1, Math.ceil(content.length / 4));
+      const clampedPrompt =
+        typeof data.promptTokens === "number" && Number.isFinite(data.promptTokens)
+          ? Math.max(0, Math.min(32_000, Math.floor(data.promptTokens)))
+          : undefined;
+      const clampedCompletion =
+        typeof data.completionTokens === "number" && Number.isFinite(data.completionTokens)
+          ? Math.max(1, Math.min(8_192, Math.floor(data.completionTokens)))
+          : estimatedCompletion;
+      const clampedTotal =
+        clampedPrompt != null ? clampedPrompt + clampedCompletion : clampedCompletion;
+      const clampedLatency =
+        typeof data.latencyMs === "number" && Number.isFinite(data.latencyMs)
+          ? Math.max(0, Math.min(120_000, Math.floor(data.latencyMs)))
+          : undefined;
+      const safeReasonForLog =
+        typeof data.handoffReason === "string" && data.handoffReason.trim().length > 0
+          ? data.handoffReason.trim().slice(0, 300)
+          : "El asistente escalo la conversacion a soporte humano.";
+
       await Promise.all([
         recordAIUsageMetrics({
           businessId,
@@ -248,17 +313,17 @@ export const commitAIReply = onCall(
           toolExecutionCount: toolsUsed.length,
           unansweredCount: handoffActivated ? 1 : 0,
           humanTakeoverCount: handoffActivated ? 1 : 0,
-          latencyMs: typeof data.latencyMs === "number" ? data.latencyMs : undefined,
-          promptTokens: data.promptTokens,
-          completionTokens: data.completionTokens,
-          totalTokens: data.totalTokens,
+          latencyMs: clampedLatency,
+          promptTokens: clampedPrompt,
+          completionTokens: clampedCompletion,
+          totalTokens: clampedTotal,
         }),
         txResult.modeResult === "DELIVERED_TO_CUSTOMER"
           ? dispatchChatNotification({
               businessId,
               conversationId,
               eventType: "CHAT_AI_RESPONSE",
-              title: "Nueva respuesta del asistente",
+              title: assistantDisplayName,
               body: content,
               targetAudience: "CUSTOMER",
               targetUserId: access.conversation.customerId,
@@ -270,9 +335,7 @@ export const commitAIReply = onCall(
               conversationId,
               eventType: "CHAT_HUMAN_ASSISTANCE_REQUESTED",
               title: `Atencion humana requerida (${access.conversation.customerName})`,
-              body:
-                data.handoffReason ||
-                "El asistente escalo la conversacion a soporte humano.",
+              body: safeReasonForLog,
               targetAudience: "BUSINESS_STAFF",
             })
           : Promise.resolve(),
@@ -283,7 +346,7 @@ export const commitAIReply = onCall(
               actorType: "SYSTEM",
               action: "AI_HANDOFF_TO_HUMAN",
               conversationId,
-              metadata: { reason: data.handoffReason, requestId },
+              metadata: { reason: safeReasonForLog, requestId },
             })
           : Promise.resolve(),
       ]);

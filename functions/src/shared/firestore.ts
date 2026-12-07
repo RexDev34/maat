@@ -7,6 +7,7 @@ if (!getApps().length) {
 }
 
 export const db = getFirestore();
+db.settings({ ignoreUndefinedProperties: true });
 export const messaging = getMessaging();
 export { FieldValue, Timestamp };
 
@@ -44,12 +45,9 @@ export const paths = {
     db.collection("businesses").doc(businessId).collection("products"),
   services: (businessId: string) =>
     db.collection("businesses").doc(businessId).collection("services"),
-  employees: (businessId: string) =>
-    db.collection("businesses").doc(businessId).collection("employees"),
-  members: (businessId: string) =>
-    db.collection("businesses").doc(businessId).collection("members"),
   notifications: (businessId: string) =>
     db.collection("businesses").doc(businessId).collection("notifications"),
+  businessMembers: () => db.collection("businessMembers"),
   businessMember: (businessId: string, uid: string) =>
     db.collection("businessMembers").doc(`${businessId}_${uid}`),
   supportAssignments: () => db.collection("supportAssignments"),

@@ -26,6 +26,7 @@ import {
   NotificationMilestone,
   AIMessage,
   AIConversation,
+  CashShift,
 } from '@maat/types';
 import {
   canTransitionStatus,
@@ -39,8 +40,23 @@ import {
   validateCustomerSignature,
   buildServiceOrderChatContent,
 } from '@maat/core';
-import { getCachedData, invalidateCache } from './cache';
+import { getCachedData, invalidateCache, peekCachedData, updateCachedData } from './cache';
 import { createNotification } from './notifications';
+import type { Product } from './inventory';
+
+async function resolveOpenCashShiftRef(businessId: string) {
+  const cachedShift = peekCachedData<CashShift | null>(
+    `cash_shift_active_${businessId}`,
+    2 * 60 * 1000
+  );
+  if (cachedShift?.id) {
+    return doc(db, `businesses/${businessId}/cashShifts`, cachedShift.id);
+  }
+  const shiftsRef = collection(db, `businesses/${businessId}/cashShifts`);
+  const q = query(shiftsRef, where('status', '==', 'OPEN'), limit(1));
+  const shiftsSnap = await getDocs(q);
+  return !shiftsSnap.empty ? shiftsSnap.docs[0].ref : null;
+}
 
 export interface CreateServiceOrderInput {
   customerId: string;
@@ -56,6 +72,7 @@ export interface CreateServiceOrderInput {
   deposit?: number;
   depositPaymentMethod?: ServiceOrderPaymentMethod;
   warrantyDays?: number;
+  estimatedDeliveryAt?: Date | string | null;
   termsAccepted?: boolean;
   termsAcceptedAt?: any;
   termsVersion?: string;
@@ -73,13 +90,20 @@ function getTodayPeriodKey(): string {
 }
 
 /**
- * Genera un token aleatorio criptográfico para seguimiento público.
+ * Genera un token aleatorio criptográfico (CSPRNG) de alta entropía para seguimiento público.
  */
 function generateRandomTrackingToken(): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const length = 32;
+  const randomBytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(randomBytes);
+  } else {
+    throw new Error('Web Crypto CSPRNG is required to generate secure tracking tokens.');
+  }
   let token = '';
-  for (let i = 0; i < 24; i++) {
-    token += chars.charAt(Math.floor(Math.random() * chars.length));
+  for (let i = 0; i < length; i++) {
+    token += chars.charAt(randomBytes[i] % chars.length);
   }
   return token;
 }
@@ -105,32 +129,25 @@ export async function createServiceOrder(
     throw new Error(depositValidation.error || 'Anticipo inválido.');
   }
 
+  // Resolve cash shift reference outside transaction to prevent repeated queries on retries
+  const preResolvedShiftRef = deposit > 0 ? await resolveOpenCashShiftRef(businessId) : null;
+
   const result = await runTransaction(db, async (transaction) => {
-    // 1. Obtener y actualizar el folio consecutivo
     const metadataRef = doc(db, `businesses/${businessId}/metadata`, 'serviceOrders');
-    const metadataSnap = await transaction.get(metadataRef);
+    const statsPeriod = getTodayPeriodKey();
+    const statsRef = doc(db, `businesses/${businessId}/stats`, statsPeriod);
+
+    const [metadataSnap, activeShiftDoc, statsSnap] = await Promise.all([
+      transaction.get(metadataRef),
+      preResolvedShiftRef ? transaction.get(preResolvedShiftRef) : Promise.resolve(null),
+      transaction.get(statsRef),
+    ]);
+
     let nextFolioNumber = 1;
     if (metadataSnap.exists()) {
       nextFolioNumber = (metadataSnap.data().lastFolio || 0) + 1;
     }
     const folio = formatOrderFolio(nextFolioNumber);
-
-    // 2. Buscar si hay un turno de caja abierto para registrar el anticipo
-    let activeShiftDoc: any = null;
-    if (deposit > 0) {
-      const shiftsRef = collection(db, `businesses/${businessId}/cashShifts`);
-      const q = query(shiftsRef, where('status', '==', 'OPEN'), limit(1));
-      const shiftsSnap = await getDocs(q);
-      if (!shiftsSnap.empty) {
-        const shiftRef = shiftsSnap.docs[0].ref;
-        activeShiftDoc = await transaction.get(shiftRef);
-      }
-    }
-
-    // 3. Preparar documento de estadísticas diarias
-    const statsPeriod = getTodayPeriodKey();
-    const statsRef = doc(db, `businesses/${businessId}/stats`, statsPeriod);
-    const statsSnap = await transaction.get(statsRef);
 
     // 4. Preparar pagos iniciales y saldo
     const payments: OrderPayment[] = [];
@@ -205,6 +222,14 @@ export async function createServiceOrder(
       publicTrackingToken: trackingToken,
       publicTrackingTokenCreatedAt: new Date(),
       warrantyDays: input.warrantyDays || 30,
+      ...(input.estimatedDeliveryAt
+        ? {
+            estimatedDeliveryAt:
+              input.estimatedDeliveryAt instanceof Date
+                ? input.estimatedDeliveryAt
+                : new Date(input.estimatedDeliveryAt),
+          }
+        : {}),
       termsAccepted: input.termsAccepted ?? true,
       termsAcceptedAt: input.termsAcceptedAt || new Date(),
       termsVersion: input.termsVersion || '2026.1',
@@ -226,7 +251,7 @@ export async function createServiceOrder(
     });
 
     // 9. Actualizar turno de caja atómicamente si hubo anticipo
-    if (deposit > 0 && activeShiftDoc && activeShiftDoc.exists()) {
+    if (deposit > 0 && activeShiftDoc && activeShiftDoc.exists() && activeShiftDoc.data().status === 'OPEN') {
       const shiftData = activeShiftDoc.data();
       const newBalance = (shiftData.currentBalance || 0) + deposit;
       const newServiceIncome = (shiftData.serviceIncome || 0) + deposit;
@@ -435,6 +460,8 @@ export async function addPartToOrder(
     'costs'
   );
 
+  let committedNewStock: number | null = null;
+
   await runTransaction(db, async (transaction) => {
     const [orderSnap, productSnap, financialsSnap] = await Promise.all([
       transaction.get(orderRef),
@@ -459,6 +486,7 @@ export async function addPartToOrder(
 
     // 1. Descontar stock
     const newStock = product.stock - quantity;
+    committedNewStock = newStock;
     transaction.update(productRef, {
       stock: newStock,
       updatedAt: serverTimestamp(),
@@ -570,7 +598,15 @@ export async function addPartToOrder(
   invalidateCache(`service_orders_${businessId}`);
   invalidateCache(`service_order_${orderId}`);
   invalidateCache(`order_financials_${orderId}`);
-  invalidateCache(`products_${businessId}`);
+  if (committedNewStock !== null) {
+    const nextStock = committedNewStock;
+    updateCachedData<Product[]>(`products_${businessId}`, (list) =>
+      list.map((p) => (p.id === productId ? { ...p, stock: nextStock, updatedAt: new Date() } : p))
+    );
+  } else {
+    invalidateCache(`products_${businessId}`);
+  }
+  invalidateCache(`dashboard_low_stock_${businessId}`);
 }
 
 /**
@@ -591,6 +627,8 @@ export async function removePartFromOrder(
     `businesses/${businessId}/serviceOrders/${orderId}/financials`,
     'costs'
   );
+
+  let committedRestoredStock: number | null = null;
 
   await runTransaction(db, async (transaction) => {
     const [orderSnap, productSnap, financialsSnap] = await Promise.all([
@@ -615,8 +653,10 @@ export async function removePartFromOrder(
     // 1. Devolver stock si el producto aún existe
     if (productSnap.exists()) {
       const product = productSnap.data();
+      const restoredStock = product.stock + actualRemoveQty;
+      committedRestoredStock = restoredStock;
       transaction.update(productRef, {
-        stock: product.stock + actualRemoveQty,
+        stock: restoredStock,
         updatedAt: serverTimestamp(),
       });
     }
@@ -693,7 +733,15 @@ export async function removePartFromOrder(
   invalidateCache(`service_orders_${businessId}`);
   invalidateCache(`service_order_${orderId}`);
   invalidateCache(`order_financials_${orderId}`);
-  invalidateCache(`products_${businessId}`);
+  if (committedRestoredStock !== null) {
+    const nextStock = committedRestoredStock;
+    updateCachedData<Product[]>(`products_${businessId}`, (list) =>
+      list.map((p) => (p.id === productId ? { ...p, stock: nextStock, updatedAt: new Date() } : p))
+    );
+  } else {
+    invalidateCache(`products_${businessId}`);
+  }
+  invalidateCache(`dashboard_low_stock_${businessId}`);
 }
 
 /**
@@ -713,9 +761,16 @@ export async function addOrderPayment(
   if (amount <= 0) throw new Error('El monto del abono debe ser mayor a 0.');
 
   const orderRef = doc(db, `businesses/${businessId}/serviceOrders`, orderId);
+  const preResolvedShiftRef = await resolveOpenCashShiftRef(businessId);
+  const statsPeriod = getTodayPeriodKey();
+  const statsRef = doc(db, `businesses/${businessId}/stats`, statsPeriod);
 
   await runTransaction(db, async (transaction) => {
-    const orderSnap = await transaction.get(orderRef);
+    const [orderSnap, activeShiftDoc, statsSnap] = await Promise.all([
+      transaction.get(orderRef),
+      preResolvedShiftRef ? transaction.get(preResolvedShiftRef) : Promise.resolve(null),
+      transaction.get(statsRef),
+    ]);
     if (!orderSnap.exists()) throw new Error('Orden no encontrada.');
 
     const order = orderSnap.data() as ServiceOrder;
@@ -728,20 +783,6 @@ export async function addOrderPayment(
         `El abono ($${amount.toFixed(2)}) supera el saldo pendiente ($${order.balanceDue.toFixed(2)}).`
       );
     }
-
-    // 1. Buscar turno de caja abierto
-    let activeShiftDoc: any = null;
-    const shiftsRef = collection(db, `businesses/${businessId}/cashShifts`);
-    const q = query(shiftsRef, where('status', '==', 'OPEN'), limit(1));
-    const shiftsSnap = await getDocs(q);
-    if (!shiftsSnap.empty) {
-      activeShiftDoc = await transaction.get(shiftsSnap.docs[0].ref);
-    }
-
-    // 2. Estadísticas diarias
-    const statsPeriod = getTodayPeriodKey();
-    const statsRef = doc(db, `businesses/${businessId}/stats`, statsPeriod);
-    const statsSnap = await transaction.get(statsRef);
 
     // 3. Crear registro de pago
     const paymentId = `pay_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
@@ -845,7 +886,7 @@ export async function updateServiceOrderStatus(
 ): Promise<void> {
   const orderRef = doc(db, `businesses/${businessId}/serviceOrders`, orderId);
 
-  await runTransaction(db, async (transaction) => {
+  const updatedOrder = await runTransaction(db, async (transaction): Promise<ServiceOrder> => {
     const orderSnap = await transaction.get(orderRef);
     if (!orderSnap.exists()) throw new Error('Orden no encontrada.');
 
@@ -863,6 +904,12 @@ export async function updateServiceOrderStatus(
     };
 
     const history = order.history || [];
+    const now = new Date();
+    let deliveredAtLocal = order.deliveredAt;
+    let readyAtLocal = order.readyAt;
+    let abandonedAtLocal = order.abandonedAt;
+    let abandonReasonLocal = order.abandonReason;
+    let warrantyEndsAtLocal = order.warrantyEndsAt;
 
     // Validación estricta para ENTREGADO
     if (nextStatus === 'ENTREGADO') {
@@ -871,10 +918,11 @@ export async function updateServiceOrderStatus(
         throw new Error(deliveryCheck.reason);
       }
 
-      const now = new Date();
       const warranty = calculateWarrantyDates(now, order.warrantyDays || 30);
       updates.deliveredAt = serverTimestamp();
       updates.warrantyEndsAt = Timestamp.fromDate(warranty.endsAt);
+      deliveredAtLocal = now;
+      warrantyEndsAtLocal = warranty.endsAt;
 
       history.push({
         id: `evt_${Date.now()}_deliv`,
@@ -887,6 +935,7 @@ export async function updateServiceOrderStatus(
     } else if (nextStatus === 'LISTO') {
       if (!order.readyAt) {
         updates.readyAt = serverTimestamp();
+        readyAtLocal = now;
       }
       history.push({
         id: `evt_${Date.now()}_ready`,
@@ -894,7 +943,7 @@ export async function updateServiceOrderStatus(
         description: `Equipo marcado como LISTO para recolección. Inicia plazo de 30 días de resguardo.`,
         byUserId: userId,
         byUserName: userName,
-        timestamp: new Date(),
+        timestamp: now,
         metadata: { previousStatus: order.status, nextStatus: 'LISTO' },
       });
     } else if (nextStatus === 'ABANDONADO') {
@@ -902,13 +951,15 @@ export async function updateServiceOrderStatus(
         notes || 'Vencimiento del plazo de 30 días naturales de espera sin recolección ni liquidación del bien.';
       updates.abandonedAt = serverTimestamp();
       updates.abandonReason = abandonReason;
+      abandonedAtLocal = now;
+      abandonReasonLocal = abandonReason;
       history.push({
         id: `evt_${Date.now()}_aband`,
         type: 'ABANDONED_DECLARED',
         description: `Equipo declarado formalmente en ABANDONO PARA VENTA para recuperación de costos. Motivo: ${abandonReason}`,
         byUserId: userId,
         byUserName: userName,
-        timestamp: new Date(),
+        timestamp: now,
         metadata: { previousStatus: order.status, nextStatus: 'ABANDONADO', reason: abandonReason },
       });
     } else {
@@ -918,28 +969,36 @@ export async function updateServiceOrderStatus(
         description: `Estado actualizado a ${nextStatus}${notes ? `: ${notes}` : ''}`,
         byUserId: userId,
         byUserName: userName,
-        timestamp: new Date(),
+        timestamp: now,
         metadata: { previousStatus: order.status, nextStatus },
       });
     }
 
     updates.history = history;
     transaction.update(orderRef, updates);
+
+    return {
+      ...order,
+      id: orderSnap.id,
+      status: nextStatus,
+      deliveredAt: deliveredAtLocal,
+      readyAt: readyAtLocal,
+      abandonedAt: abandonedAtLocal,
+      abandonReason: abandonReasonLocal,
+      warrantyEndsAt: warrantyEndsAtLocal,
+      history,
+      updatedAt: now,
+    };
   });
 
   invalidateCache(`service_orders_${businessId}`);
   invalidateCache(`service_order_${orderId}`);
 
-  // Disparar aviso automático al chat interno de la plataforma
-  getServiceOrderById(businessId, orderId).then((updatedOrder) => {
-    if (updatedOrder) {
-      sendServiceOrderChatNotification({
-        businessId,
-        order: updatedOrder,
-        actionRequired: nextStatus === 'LISTO' ? 'PICKUP_READY' : 'VIEW_NOTE',
-      }).catch((err) => console.error('Error dispatching chat notification on status change:', err));
-    }
-  }).catch((err) => console.error('Error reading order for chat notify:', err));
+  sendServiceOrderChatNotification({
+    businessId,
+    order: updatedOrder,
+    actionRequired: nextStatus === 'LISTO' ? 'PICKUP_READY' : 'VIEW_NOTE',
+  }).catch((err) => console.error('Error dispatching chat notification on status change:', err));
 }
 
 /**
@@ -961,9 +1020,14 @@ export async function cancelServiceOrder(
   }
 
   const orderRef = doc(db, `businesses/${businessId}/serviceOrders`, orderId);
+  const preResolvedShiftRef = await resolveOpenCashShiftRef(businessId);
+  const returnedStockMap = new Map<string, number>();
 
   await runTransaction(db, async (transaction) => {
-    const orderSnap = await transaction.get(orderRef);
+    const [orderSnap, preShiftSnap] = await Promise.all([
+      transaction.get(orderRef),
+      preResolvedShiftRef ? transaction.get(preResolvedShiftRef) : Promise.resolve(null),
+    ]);
     if (!orderSnap.exists()) throw new Error('Orden no encontrada.');
 
     const order = orderSnap.data() as ServiceOrder;
@@ -974,47 +1038,48 @@ export async function cancelServiceOrder(
       throw new Error('La orden ya se encuentra cancelada.');
     }
 
-    // 1. Devolver piezas al inventario si corresponde
-    if (returnPartsToInventory && order.parts && order.parts.length > 0) {
-      for (const part of order.parts) {
-        const prodRef = doc(db, `businesses/${businessId}/products`, part.productId);
-        const prodSnap = await transaction.get(prodRef);
-        if (prodSnap.exists()) {
-          transaction.update(prodRef, {
-            stock: (prodSnap.data().stock || 0) + part.quantity,
-            updatedAt: serverTimestamp(),
-          });
-        }
+    // Read all part docs BEFORE any writes to honor Firestore read-before-write transaction rules
+    const partsToReturn =
+      returnPartsToInventory && order.parts && order.parts.length > 0 ? order.parts : [];
+    const partRefs = partsToReturn.map((part) =>
+      doc(db, `businesses/${businessId}/products`, part.productId)
+    );
+    const partSnaps = await Promise.all(partRefs.map((ref) => transaction.get(ref)));
 
-        const movementRef = doc(collection(db, `businesses/${businessId}/inventoryMovements`));
-        transaction.set(movementRef, {
-          id: movementRef.id,
-          productId: part.productId,
-          productName: part.productName,
-          type: 'SERVICE_RETURN',
-          quantity: part.quantity,
-          orderId,
-          orderFolio: order.folio,
-          notes: 'Devolución automática por cancelación de orden',
-          byUserId: userId,
-          byUserName: userName,
-          createdAt: serverTimestamp(),
+    // 1. Devolver piezas al inventario si corresponde
+    partsToReturn.forEach((part, idx) => {
+      const prodSnap = partSnaps[idx];
+      if (prodSnap && prodSnap.exists()) {
+        const nextStock = (prodSnap.data().stock || 0) + part.quantity;
+        returnedStockMap.set(part.productId, nextStock);
+        transaction.update(partRefs[idx], {
+          stock: nextStock,
+          updatedAt: serverTimestamp(),
         });
       }
-    }
+
+      const movementRef = doc(collection(db, `businesses/${businessId}/inventoryMovements`));
+      transaction.set(movementRef, {
+        id: movementRef.id,
+        productId: part.productId,
+        productName: part.productName,
+        type: 'SERVICE_RETURN',
+        quantity: part.quantity,
+        orderId,
+        orderFolio: order.folio,
+        notes: 'Devolución automática por cancelación de orden',
+        byUserId: userId,
+        byUserName: userName,
+        createdAt: serverTimestamp(),
+      });
+    });
 
     // 2. Reembolsar monto cobrado a caja si hubo cobros
     const totalCollected = order.amountPaid || 0;
-    let activeShiftDoc: any = null;
-
-    if (totalCollected > 0) {
-      const shiftsRef = collection(db, `businesses/${businessId}/cashShifts`);
-      const q = query(shiftsRef, where('status', '==', 'OPEN'), limit(1));
-      const shiftsSnap = await getDocs(q);
-      if (!shiftsSnap.empty) {
-        activeShiftDoc = await transaction.get(shiftsSnap.docs[0].ref);
-      }
-    }
+    const activeShiftDoc =
+      totalCollected > 0 && preShiftSnap && preShiftSnap.exists() && preShiftSnap.data()?.status === 'OPEN'
+        ? preShiftSnap
+        : null;
 
     // 3. Registrar eventos de cancelación y reembolso en el historial
     const history = order.history || [];
@@ -1092,7 +1157,17 @@ export async function cancelServiceOrder(
   invalidateCache(`service_orders_${businessId}`);
   invalidateCache(`service_order_${orderId}`);
   invalidateCache(`order_financials_${orderId}`);
-  invalidateCache(`products_${businessId}`);
+  if (returnedStockMap.size > 0) {
+    const now = new Date();
+    updateCachedData<Product[]>(`products_${businessId}`, (list) =>
+      list.map((p) =>
+        p.id && returnedStockMap.has(p.id)
+          ? { ...p, stock: returnedStockMap.get(p.id)!, updatedAt: now }
+          : p
+      )
+    );
+  }
+  invalidateCache(`dashboard_low_stock_${businessId}`);
   invalidateCache(`cash_shift_active_${businessId}`);
 }
 
@@ -1253,25 +1328,39 @@ export async function getServiceOrders(
 ): Promise<ServiceOrder[]> {
   if (!businessId) return [];
 
-  return getCachedData(`service_orders_${businessId}_${limitCount}`, async () => {
-    const ordersRef = collection(db, `businesses/${businessId}/serviceOrders`);
-    const q = query(ordersRef, orderBy('createdAt', 'desc'), limit(limitCount));
-    const snapshot = await getDocs(q);
+  if (limitCount <= 100) {
+    const cachedSuperset = peekCachedData<ServiceOrder[]>(
+      `service_orders_${businessId}_100`,
+      5 * 60 * 1000
+    );
+    if (cachedSuperset) {
+      return cachedSuperset.slice(0, limitCount);
+    }
+  }
 
-    return snapshot.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        ...data,
-        createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : data.createdAt,
-        updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate() : data.updatedAt,
-        deliveredAt: data.deliveredAt?.toDate ? data.deliveredAt.toDate() : data.deliveredAt,
-        warrantyEndsAt: data.warrantyEndsAt?.toDate
-          ? data.warrantyEndsAt.toDate()
-          : data.warrantyEndsAt,
-      };
-    }) as ServiceOrder[];
-  });
+  return getCachedData(
+    `service_orders_${businessId}_${limitCount}`,
+    async () => {
+      const ordersRef = collection(db, `businesses/${businessId}/serviceOrders`);
+      const q = query(ordersRef, orderBy('createdAt', 'desc'), limit(limitCount));
+      const snapshot = await getDocs(q);
+
+      return snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ...data,
+          createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : data.createdAt,
+          updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate() : data.updatedAt,
+          deliveredAt: data.deliveredAt?.toDate ? data.deliveredAt.toDate() : data.deliveredAt,
+          warrantyEndsAt: data.warrantyEndsAt?.toDate
+            ? data.warrantyEndsAt.toDate()
+            : data.warrantyEndsAt,
+        };
+      }) as ServiceOrder[];
+    },
+    5 * 60 * 1000
+  );
 }
 
 /**

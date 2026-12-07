@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { adminAuth, adminDb } from '@/lib/firebase-admin';
+import { adminDb, verifyFirebaseIdToken } from '@/lib/firebase-admin';
 import { ServiceOrder } from '@maat/types';
 import { generateRemissionPdf, computeOrderContentHash } from '@/lib/pdf-generator';
+
+const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 export async function GET(
   request: NextRequest,
@@ -10,39 +12,41 @@ export async function GET(
   try {
     const { id: orderId } = await params;
     const { searchParams } = new URL(request.url);
-    const businessId = searchParams.get('businessId');
+    const businessId = searchParams.get('businessId')?.trim() || '';
 
-    if (!orderId || !businessId) {
+    if (!SAFE_ID_RE.test(orderId) || !SAFE_ID_RE.test(businessId)) {
       return NextResponse.json(
-        { error: 'ID de orden y de negocio requeridos.' },
+        { error: 'ID de orden o de negocio inválido.' },
         { status: 400 }
       );
     }
 
-    // 1. Autenticación estricta (Bearer header o parámetro de token de sesión)
+    // Strict Bearer header authentication only — never accept auth tokens in URL query strings
     const authHeader = request.headers.get('authorization');
-    const token = authHeader?.startsWith('Bearer ')
-      ? authHeader.split('Bearer ')[1]
-      : searchParams.get('token');
-
-    if (!token) {
+    if (!authHeader?.startsWith('Bearer ')) {
       return NextResponse.json(
-        { error: 'No autorizado: Se requiere sesión activa para descargar el PDF.' },
+        { error: 'No autorizado: Se requiere header Authorization Bearer válido.' },
         { status: 401 }
       );
     }
 
-    if (!adminAuth || !adminDb) {
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (!token) {
       return NextResponse.json(
-        { error: 'Servicio de base de datos de administración no inicializado.' },
-        { status: 500 }
+        { error: 'No autorizado: Token de sesión vacío.' },
+        { status: 401 }
       );
     }
 
-    let decoded;
-    try {
-      decoded = await adminAuth.verifyIdToken(token);
-    } catch {
+    if (!adminDb) {
+      return NextResponse.json(
+        { error: 'Servicio de base de datos no disponible.' },
+        { status: 503 }
+      );
+    }
+
+    const decoded = await verifyFirebaseIdToken(token, true);
+    if (!decoded) {
       return NextResponse.json(
         { error: 'Token de sesión inválido o expirado.' },
         { status: 401 }
@@ -51,45 +55,46 @@ export async function GET(
 
     const callerUid = decoded.uid;
 
-    // 2. Obtener documento de negocio para verificar membrete y propiedad
-    const businessDoc = await adminDb.collection('businesses').doc(businessId).get();
+    // 2. Fetch business and service order in parallel
+    const [businessDoc, orderDoc] = await Promise.all([
+      adminDb.collection('businesses').doc(businessId).get(),
+      adminDb
+        .collection('businesses')
+        .doc(businessId)
+        .collection('serviceOrders')
+        .doc(orderId)
+        .get(),
+    ]);
+
     if (!businessDoc.exists) {
       return NextResponse.json({ error: 'Negocio no encontrado.' }, { status: 404 });
     }
-
-    const businessData = businessDoc.data() || {};
-    let isAuthorized = businessData.ownerId === callerUid;
-
-    // 3. Verificar membresía de staff si no es el dueño
-    if (!isAuthorized) {
-      const employeeDoc = await adminDb
-        .collection('businesses')
-        .doc(businessId)
-        .collection('employees')
-        .doc(callerUid)
-        .get();
-
-      if (employeeDoc.exists && employeeDoc.data()?.isActive !== false) {
-        isAuthorized = true;
-      }
-    }
-
-    // 4. Obtener orden con Admin SDK
-    const orderDoc = await adminDb
-      .collection('businesses')
-      .doc(businessId)
-      .collection('serviceOrders')
-      .doc(orderId)
-      .get();
-
     if (!orderDoc.exists) {
       return NextResponse.json({ error: 'Orden no encontrada.' }, { status: 404 });
     }
 
+    const businessData = businessDoc.data() || {};
     const orderData = orderDoc.data()!;
-    // El cliente titular de la orden también está autorizado
-    if (!isAuthorized && orderData.customerId === callerUid) {
-      isAuthorized = true;
+    let isAuthorized =
+      businessData.ownerId === callerUid ||
+      orderData.customerId === callerUid ||
+      orderData.linkedUserId === callerUid;
+
+    if (!isAuthorized) {
+      const topLevelMemberDoc = await adminDb
+        .collection('businessMembers')
+        .doc(`${businessId}_${callerUid}`)
+        .get();
+
+      const activeTopLevel =
+        topLevelMemberDoc.exists &&
+        topLevelMemberDoc.data()?.businessId === businessId &&
+        topLevelMemberDoc.data()?.userId === callerUid &&
+        topLevelMemberDoc.data()?.status === 'active';
+
+      if (activeTopLevel) {
+        isAuthorized = true;
+      }
     }
 
     if (!isAuthorized) {
@@ -103,25 +108,40 @@ export async function GET(
       ...orderData,
       id: orderDoc.id,
       createdAt: orderData.createdAt?.toDate ? orderData.createdAt.toDate() : orderData.createdAt,
+      estimatedDeliveryAt: orderData.estimatedDeliveryAt?.toDate
+        ? orderData.estimatedDeliveryAt.toDate()
+        : orderData.estimatedDeliveryAt,
       deliveredAt: orderData.deliveredAt?.toDate ? orderData.deliveredAt.toDate() : orderData.deliveredAt,
       warrantyEndsAt: orderData.warrantyEndsAt?.toDate
         ? orderData.warrantyEndsAt.toDate()
         : orderData.warrantyEndsAt,
     } as ServiceOrder;
 
-    const businessSettings = businessData.settings || {
-      name: businessData.name || 'Mi Negocio',
-      phone: businessData.phone || '',
-      email: businessData.email || '',
-      address: businessData.address || '',
-      currency: businessData.currency || 'MXN',
+    const businessSettings = {
+      ...(businessData.settings || {}),
+      name: businessData.name || businessData.settings?.name || 'Mi Negocio',
+      phone: businessData.phone || businessData.settings?.phone || '',
+      whatsapp: businessData.whatsapp || businessData.settings?.whatsapp || '',
+      address: businessData.address || businessData.settings?.address || '',
+      city: businessData.city || businessData.settings?.city || '',
+      state: businessData.state || businessData.settings?.state || '',
+      currency: businessData.settings?.currency || businessData.currency || 'MXN',
+      taxRate: businessData.settings?.taxRate || 0,
+      logoUrl: businessData.settings?.logoUrl || businessData.logoUrl || '',
+      receiptTagline: businessData.settings?.receiptTagline || '',
+      receiptFooterMessage: businessData.settings?.receiptFooterMessage || '',
+      receiptPolicies: businessData.settings?.receiptPolicies || '',
+      receiptPaperWidth: businessData.settings?.receiptPaperWidth === '58mm' ? '58mm' : '80mm',
     };
 
-    // 5. Generar PDF fresco
-    const currentHash = computeOrderContentHash(order);
-    const pdfBuffer = generateRemissionPdf(order, businessSettings);
+    const origin = new URL(request.url).origin;
+    const trackingUrl = order.publicTrackingToken
+      ? `${origin}/track/${order.publicTrackingToken}`
+      : undefined;
 
-    // Actualizar hash si cambió
+    const currentHash = computeOrderContentHash(order);
+    const pdfBuffer = await generateRemissionPdf(order, businessSettings, trackingUrl);
+
     if (order.pdfHash !== currentHash) {
       try {
         await orderDoc.ref.update({
@@ -133,16 +153,21 @@ export async function GET(
       }
     }
 
-    // 6. Retornar el archivo PDF directamente como respuesta binaria
+    // Sanitize Content-Disposition filename to prevent header injection
+    const safeFolio = String(order.folio || orderDoc.id)
+      .replace(/[^a-zA-Z0-9_-]/g, '')
+      .slice(0, 64) || orderDoc.id;
+
     return new NextResponse(pdfBuffer, {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `inline; filename="Nota-Remision-${order.folio || orderDoc.id}.pdf"`,
+        'Content-Disposition': `inline; filename="Nota-Remision-${safeFolio}.pdf"`,
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'private, no-cache, no-store',
       },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error generating remission PDF:', error);
     return NextResponse.json(
       { error: 'Error al generar la nota de remisión en PDF.' },

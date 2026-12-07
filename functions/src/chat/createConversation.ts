@@ -19,7 +19,7 @@ import {
   validateRequestId,
 } from "../security/validation";
 import { dispatchChatNotification } from "../notifications/fcm";
-import { notFoundError } from "../shared/errors";
+import { notFoundError, permissionDeniedError } from "../shared/errors";
 
 export const createConversation = onCall(
   CALLABLE_OPTIONS,
@@ -59,15 +59,22 @@ export const createConversation = onCall(
 
     const convId = `conv_${requestId}`;
     const convRef = paths.conversation(businessId, convId);
+    const callerIsStaff = resolvedCustomerId !== actor.uid;
 
     let createdNew = false;
     const result = await db.runTransaction(async (tx) => {
       const existingSnap = await tx.get(convRef);
       if (existingSnap.exists) {
+        const existingData = existingSnap.data() as Omit<AIConversation, "id">;
+        if (existingData.customerId !== actor.uid && !callerIsStaff) {
+          permissionDeniedError(
+            "El identificador de solicitud ya pertenece a otra conversación."
+          );
+        }
         return {
           conversation: {
             id: existingSnap.id,
-            ...(existingSnap.data() as Omit<AIConversation, "id">),
+            ...existingData,
           } as AIConversation,
         };
       }
@@ -154,6 +161,7 @@ export const createConversation = onCall(
               title: `Nuevo mensaje de ${customerName}`,
               body: initialMessageText,
               targetAudience: "BUSINESS_STAFF",
+              customerId: resolvedCustomerId,
             })
           : Promise.resolve(),
       ]);

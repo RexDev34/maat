@@ -5,8 +5,9 @@ import {
   CALLABLE_OPTIONS,
 } from "../shared/constants";
 import { paths } from "../shared/firestore";
+import { invalidateServerCache } from "../shared/cache";
 import {
-  verifyBusinessMember,
+  verifySuperAdmin,
   writeAuditEvent,
 } from "../security/authorization";
 import {
@@ -19,8 +20,8 @@ export const updateAIConfig = onCall(CALLABLE_OPTIONS, async (request) => {
   const data = request.data || {};
   const businessId = requireNonEmptyString(data.businessId, "businessId", 128);
 
-  // Only OWNER or ADMIN can update AI Configuration
-  const member = await verifyBusinessMember(request, businessId, ["OWNER", "ADMIN"]);
+  // Only platform SUPER_ADMIN can update AI Configuration
+  const member = await verifySuperAdmin(request);
   const { plan, limits } = await resolveBusinessPlanAndLimits(businessId);
 
   const rawConfig = (data.config || {}) as Partial<AIConfig>;
@@ -70,6 +71,7 @@ export const updateAIConfig = onCall(CALLABLE_OPTIONS, async (request) => {
   };
 
   await configRef.set(mergedConfig, { merge: true });
+  invalidateServerCache(`ai_config:${businessId}`);
 
   await writeAuditEvent({
     businessId,

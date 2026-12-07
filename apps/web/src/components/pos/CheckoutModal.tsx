@@ -2,16 +2,25 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { PaymentMethod } from '@/lib/sales';
+import { PaymentMethod, SaleExtraMetadata } from '@/lib/sales';
 import { getCustomers, Customer } from '@/lib/customers';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useTranslation } from '@/context/LanguageContext';
 import { TermsAndPoliciesModal } from '@/components/legal/TermsAndPoliciesModal';
+import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
 
 interface CheckoutModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: (paymentMethod: PaymentMethod, amountPaid: number, change: number, receiptFile?: File, customerId?: string, customerName?: string) => void;
+  onConfirm: (
+    paymentMethod: PaymentMethod,
+    amountPaid: number,
+    change: number,
+    receiptFile?: File,
+    customerId?: string,
+    customerName?: string,
+    extra?: SaleExtraMetadata
+  ) => void;
   total: number;
   loading: boolean;
 }
@@ -21,6 +30,7 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
   const { t } = useTranslation();
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [amountPaid, setAmountPaid] = useState<string>('');
+  const [authorizationCode, setAuthorizationCode] = useState<string>('');
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string>('');
   
@@ -43,16 +53,26 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
     (paymentMethod === 'TRANSFER' && receiptFile !== null));
 
   useEffect(() => {
-    if (user?.currentBusinessId && isOpen) {
+    setCustomers([]);
+  }, [user?.currentBusinessId]);
+
+  useEffect(() => {
+    if (
+      user?.currentBusinessId &&
+      isOpen &&
+      isCustomerDropdownOpen &&
+      customers.length === 0
+    ) {
       getCustomers(user.currentBusinessId).then(setCustomers);
     }
-  }, [user?.currentBusinessId, isOpen]);
+  }, [user?.currentBusinessId, isOpen, isCustomerDropdownOpen, customers.length]);
 
   // Reset state when opened
   useEffect(() => {
     if (isOpen) {
       setPaymentMethod('CASH');
       setAmountPaid('');
+      setAuthorizationCode('');
       setReceiptFile(null);
       setReceiptPreview('');
       setSelectedCustomerId('');
@@ -79,40 +99,48 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
         initial={{ opacity: 0, scale: 0.95, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 20 }}
-        className="relative w-full max-w-md bg-card glass-panel border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="relative w-full max-w-md bg-card glass-panel border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
       >
-        <div className="p-6 border-b border-white/5 flex items-center justify-between shrink-0">
-          <h2 className="text-2xl font-semibold text-foreground font-heading">{t('pos.checkoutTitle')}</h2>
-          <button onClick={onClose} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all">
+        <div className="p-5 sm:p-6 border-b border-white/5 flex items-center justify-between shrink-0">
+          <h2 className="text-xl sm:text-2xl font-semibold text-foreground font-heading">{t('pos.checkoutTitle')}</h2>
+          <button onClick={onClose} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all cursor-pointer">
             <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>
 
-        <div className="p-8 flex-1 overflow-y-auto custom-scrollbar">
-          <div className="text-center mb-8">
+        <ScrollIndicatorArea
+          direction="vertical"
+          className="flex-1 min-h-0"
+          contentClassName="p-5 sm:p-8"
+          fadeFromClass="from-[#101620]/90"
+        >
+          <div className="text-center mb-6 sm:mb-8">
             <p className="text-text-secondary mb-1">{t('pos.totalDue')}</p>
-            <p className="text-5xl font-bold text-primary tracking-tight">${total.toFixed(2)}</p>
+            <p className="text-4xl sm:text-5xl font-bold text-primary tracking-tight">${total.toFixed(2)}</p>
           </div>
 
           <div className="space-y-6">
             <div className="relative">
               <label className="block text-sm font-medium text-text-secondary mb-1.5">{t('pos.assignCustomer')}</label>
               
-              <div 
+              <button
+                type="button"
                 onClick={() => setIsCustomerDropdownOpen(!isCustomerDropdownOpen)}
-                className={`w-full bg-input/50 border rounded-xl px-4 py-3 text-foreground flex justify-between items-center cursor-pointer transition-all ${isCustomerDropdownOpen ? 'border-primary ring-1 ring-primary' : 'border-white/5 hover:border-white/20'}`}
+                aria-haspopup="listbox"
+                aria-expanded={isCustomerDropdownOpen}
+                className={`w-full bg-input/50 border rounded-xl px-4 py-3 text-foreground flex justify-between items-center cursor-pointer transition-all focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 ${isCustomerDropdownOpen ? 'border-primary ring-2 ring-primary/40' : 'border-white/10 hover:border-primary/40'}`}
               >
-                <span>
+                <span className="truncate pr-2">
                   {selectedCustomerId === '' 
                     ? t('pos.walkInCustomer') 
                     : customers.find(c => c.id === selectedCustomerId)?.name || t('pos.walkInCustomer')}
                 </span>
-                <svg className={`w-5 h-5 text-text-secondary transition-transform ${isCustomerDropdownOpen ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg className={`w-5 h-5 text-text-secondary shrink-0 transition-transform ${isCustomerDropdownOpen ? 'rotate-180 text-primary' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                 </svg>
-              </div>
+              </button>
 
               <AnimatePresence>
                 {isCustomerDropdownOpen && (
@@ -121,23 +149,27 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -10, scale: 0.95 }}
                     transition={{ duration: 0.2 }}
-                    className="absolute z-50 w-full mt-2 bg-black/80 backdrop-blur-xl border border-white/10 rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] overflow-hidden flex flex-col"
+                    className="absolute z-50 w-full mt-2 bg-black/90 backdrop-blur-xl border border-primary/25 rounded-2xl shadow-[0_10px_40px_rgba(0,0,0,0.65)] overflow-hidden flex flex-col"
                   >
                     <div className="p-2 border-b border-white/10 bg-white/5">
                        <input 
                          type="text" 
                          autoFocus
                          placeholder={t('pos.searchCustomerPlaceholder')} 
-                         className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/40 focus:border-primary/50 focus:ring-1 focus:ring-primary/50 focus:outline-none transition-all"
+                         className="w-full bg-black/40 border border-white/10 rounded-xl px-3 py-2.5 text-sm text-white placeholder-white/40 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all"
                          value={customerSearch}
                          onChange={e => setCustomerSearch(e.target.value)}
                          onClick={e => e.stopPropagation()}
                        />
                     </div>
-                    <div className="custom-scrollbar max-h-48 overflow-y-auto">
+                    <ScrollIndicatorArea
+                      direction="vertical"
+                      contentClassName="max-h-48 py-1"
+                      fadeFromClass="from-black/90"
+                    >
                       <div 
                         onClick={() => { setSelectedCustomerId(''); setIsCustomerDropdownOpen(false); setCustomerSearch(''); }}
-                        className="mx-2 mt-2 px-3 py-2.5 rounded-xl text-sm transition-all hover:bg-white/10 hover:text-white cursor-pointer text-white/60 mb-1"
+                        className="mx-2 mt-1 px-3 py-2.5 rounded-xl text-sm transition-all hover:bg-white/10 hover:text-white cursor-pointer text-white/60 mb-1"
                       >
                         {t('pos.walkInCustomer')}
                       </div>
@@ -156,7 +188,7 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
                           {t('pos.noCustomersFound')}
                         </div>
                       )}
-                    </div>
+                    </ScrollIndicatorArea>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -164,39 +196,42 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
 
             <div>
               <p className="text-sm font-medium text-text-secondary mb-3">{t('pos.paymentMethod')}</p>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-2 sm:gap-3">
                 <button 
+                  type="button"
                   onClick={() => setPaymentMethod('CASH')}
-                  className={`py-3 rounded-xl font-medium border-2 transition-all flex flex-col items-center justify-center gap-1.5
+                  className={`py-3 px-1.5 rounded-xl text-xs sm:text-sm font-medium border-2 transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer
                     ${paymentMethod === 'CASH' ? 'border-primary bg-primary/10 text-primary' : 'border-white/5 bg-input/50 text-text-secondary hover:border-white/20'}
                   `}
                 >
-                  <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-6 h-6 sm:w-7 sm:h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
                   </svg>
-                  {t('pos.cash')}
+                  <span className="truncate max-w-full">{t('pos.cash')}</span>
                 </button>
                 <button 
+                  type="button"
                   onClick={() => setPaymentMethod('CARD')}
-                  className={`py-3 rounded-xl font-medium border-2 transition-all flex flex-col items-center justify-center gap-1.5
+                  className={`py-3 px-1.5 rounded-xl text-xs sm:text-sm font-medium border-2 transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer
                     ${paymentMethod === 'CARD' ? 'border-primary bg-primary/10 text-primary' : 'border-white/5 bg-input/50 text-text-secondary hover:border-white/20'}
                   `}
                 >
-                  <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-6 h-6 sm:w-7 sm:h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
                   </svg>
-                  {t('pos.card')}
+                  <span className="truncate max-w-full">{t('pos.card')}</span>
                 </button>
                 <button 
+                  type="button"
                   onClick={() => setPaymentMethod('TRANSFER')}
-                  className={`py-3 rounded-xl font-medium border-2 transition-all flex flex-col items-center justify-center gap-1.5
+                  className={`py-3 px-1.5 rounded-xl text-xs sm:text-sm font-medium border-2 transition-all flex flex-col items-center justify-center gap-1.5 cursor-pointer
                     ${paymentMethod === 'TRANSFER' ? 'border-primary bg-primary/10 text-primary' : 'border-white/5 bg-input/50 text-text-secondary hover:border-white/20'}
                   `}
                 >
-                  <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <svg className="w-6 h-6 sm:w-7 sm:h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4" />
                   </svg>
-                  {t('pos.transfer')}
+                  <span className="truncate max-w-full">{t('pos.transfer')}</span>
                 </button>
               </div>
             </div>
@@ -246,6 +281,31 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
                       </button>
                     ))}
                   </div>
+                </motion.div>
+              )}
+
+              {(paymentMethod === 'CARD' || paymentMethod === 'TRANSFER') && (
+                <motion.div
+                  key="auth-code"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="overflow-hidden"
+                >
+                  <label
+                    htmlFor="pos-auth-code"
+                    className="block text-sm font-medium text-text-secondary mb-1.5"
+                  >
+                    Código de autorización / Referencia (opcional)
+                  </label>
+                  <input
+                    id="pos-auth-code"
+                    type="text"
+                    value={authorizationCode}
+                    onChange={(e) => setAuthorizationCode(e.target.value)}
+                    placeholder="Ej. 654321"
+                    className="w-full min-h-[44px] bg-input/50 border border-white/10 rounded-xl px-4 py-2.5 text-sm text-foreground font-mono focus:outline-none focus:border-primary"
+                  />
                 </motion.div>
               )}
 
@@ -330,7 +390,7 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
               </div>
             </div>
           </div>
-        </div>
+        </ScrollIndicatorArea>
 
         {/* Footer */}
         <div className="p-6 border-t border-white/5 bg-card/80 backdrop-blur-md shrink-0">
@@ -339,11 +399,16 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
               const selectedCustomer = customers.find(c => c.id === selectedCustomerId);
               onConfirm(
                 paymentMethod, 
-                paymentMethod === 'TRANSFER' ? total : numericAmountPaid, 
-                change, 
+                paymentMethod === 'TRANSFER' || paymentMethod === 'CARD' ? total : numericAmountPaid, 
+                paymentMethod === 'CASH' ? change : 0, 
                 receiptFile || undefined,
                 selectedCustomer?.id,
-                selectedCustomer?.name
+                selectedCustomer?.name,
+                {
+                  customerPhone: selectedCustomer?.phone || selectedCustomer?.whatsapp || undefined,
+                  customerAddress: selectedCustomer?.address || undefined,
+                  authorizationCode: authorizationCode.trim() || undefined,
+                }
               );
             }} 
             disabled={loading || !canConfirm} 

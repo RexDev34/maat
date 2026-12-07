@@ -220,8 +220,14 @@ export function formatServiceItemSummary(item: Partial<ServiceItemData> | undefi
   return summary;
 }
 
+const MAX_CUSTOMER_SIGNATURE_CHARS = 250_000;
+const SAFE_RASTER_SIGNATURE_RE = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]{20,}$/;
+const SAFE_STROKE_SIGNATURE_RE =
+  /^stroke:-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?(?:;-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?){4,1999}$/;
+
 /**
- * Valida la integridad y formato de una firma digital enviada por el cliente.
+ * Valida la integridad y formato seguro de una firma digital enviada por el cliente.
+ * Rechaza SVG crudo / HTML activo y exige data URI raster (PNG/JPEG) o puntos de trazo numéricos acotados.
  */
 export function validateCustomerSignature(signatureData?: string | null): {
   valid: boolean;
@@ -235,15 +241,21 @@ export function validateCustomerSignature(signatureData?: string | null): {
   }
 
   const trimmed = signatureData.trim();
-  // Validar data URI base64 (PNG o SVG) o SVG inline
-  const isDataUri = /^data:image\/(png|jpeg|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(trimmed);
-  const isSvg = trimmed.startsWith('<svg') && trimmed.endsWith('</svg>');
-  const isStrokePoints = trimmed.startsWith('stroke:') && trimmed.length > 20;
 
-  if (!isDataUri && !isSvg && !isStrokePoints && trimmed.length < 50) {
+  if (trimmed.length > MAX_CUSTOMER_SIGNATURE_CHARS) {
     return {
       valid: false,
-      reason: 'El trazo o formato de la firma digital no es válido.',
+      reason: 'La firma digital excede el tamaño máximo permitido.',
+    };
+  }
+
+  const isSafeRasterDataUri = SAFE_RASTER_SIGNATURE_RE.test(trimmed);
+  const isSafeStrokePoints = SAFE_STROKE_SIGNATURE_RE.test(trimmed);
+
+  if (!isSafeRasterDataUri && !isSafeStrokePoints) {
+    return {
+      valid: false,
+      reason: 'El formato de la firma digital no es válido. Usa imagen PNG/JPEG o trazo seguro.',
     };
   }
 

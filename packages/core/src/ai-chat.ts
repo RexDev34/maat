@@ -126,7 +126,7 @@ export function createDefaultAIConfig(businessId: string, now: any = new Date())
     enabled: true,
     model: 'gemini-2.5-flash',
     language: 'es',
-    temperature: 0.2,
+    temperature: 0.5,
     maxOutputTokens: 768,
     automaticReplies: true,
     humanIntervention: {
@@ -137,10 +137,10 @@ export function createDefaultAIConfig(businessId: string, now: any = new Date())
     dynamicKnowledge: true,
     enabledTools: [...ALL_CUSTOMER_TOOLS],
     businessInstructions:
-      'Atiende con cortesia y precision usando unicamente los datos verificados del negocio en Firestore. Nunca inventes precios, disponibilidad, compatibilidad ni confirmaciones de pedidos.',
-    greetingMessage: 'Hola. Soy el asistente virtual del negocio. Como puedo ayudarte hoy?',
+      'Conversa de forma natural, cercana y amable (de tu), como parte del equipo del negocio. Saluda con calidez cuando te saluden y consulta el catalogo unicamente cuando pregunten por productos, servicios, precios, stock, horarios o ubicacion. Nunca inventes precios, existencias, compatibilidad ni confirmaciones de pedidos.',
+    greetingMessage: '¡Hola! ¿Cómo estás? ¿En qué te puedo ayudar hoy?',
     fallbackMessage:
-      'No cuento con informacion verificada para responder con certeza. Solicito el apoyo de un asesor humano.',
+      'Déjame revisar esto bien con alguien del equipo para darte una respuesta segura. ¿Quieres que te pase con un asesor?',
     createdAt: now,
     updatedAt: now,
   };
@@ -1145,4 +1145,629 @@ export function checkAIQuotaEntitlement(params: {
   }
 
   return { allowed: true, limits };
+}
+
+/**
+ * Formats the public display name for a business's AI assistant.
+ * Platform standard: "Asistente <Nombre del Negocio>" (e.g. "Asistente Maat Service").
+ */
+export function formatAssistantDisplayName(businessName?: string | null): string {
+  const clean = (businessName || '').trim();
+  if (!clean) return 'Asistente MAAT';
+  if (/^asistente\b/i.test(clean)) return clean;
+  return `Asistente ${clean}`;
+}
+
+function normalizeForIntentMatch(text: string): string {
+  return (text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const ABUSIVE_PHRASE_PATTERNS: readonly RegExp[] = [
+  /\bhij[oa]s?\s+de\s+puta\b/i,
+  /\bvete\s+a\s+la\s+(verga|mierda|chingada)\b/i,
+  /\bchinga(s|n|r)?\s+(a\s+)?(tu|su)\s+madre\b/i,
+  /\bvale(s|n)?\s+(verga|madre)\b/i,
+  /\bno\s+sirve(s|n)?\s+para\s+nada\b/i,
+  /\bme\s+caga(s|n)?\b/i,
+  /\bfuck\s+you\b/i,
+  /\bson\s+of\s+a\s+bitch\b/i,
+  /\bpiece\s+of\s+shit\b/i,
+  /\bgo\s+to\s+hell\b/i,
+];
+
+const ABUSIVE_WORD_PATTERNS: readonly RegExp[] = [
+  /\bpendej[oa]s?\b/i,
+  /\bpendejada(s)?\b/i,
+  /\bidi[o0]ta(s)?\b/i,
+  /\bimbecil(es)?\b/i,
+  /\bestupid[oa]s?\b/i,
+  /\btarad[oa]s?\b/i,
+  /\bbabos[oa]s?\b/i,
+  /\bculer[oa]s?\b/i,
+  /\bchingad[oa]s?\b/i,
+  /\bchingar\b/i,
+  /\bverga(s)?\b/i,
+  /\bput[oa]s?\b/i,
+  /\bmierda(s)?\b/i,
+  /\bcabron(a|es|as)?\b/i,
+  /\bhdp\b/i,
+  /\bhijueputa(s)?\b/i,
+  /\bmalparid[oa]s?\b/i,
+  /\bgonorrea(s)?\b/i,
+  /\bbolud[oa]s?\b/i,
+  /\bpelotud[oa]s?\b/i,
+  /\bmamon(a|es|as)?\b/i,
+  /\bpinche(s)?\b/i,
+  /\bjodete\b/i,
+  /\binutil(es)?\b/i,
+  /\bbasura\b/i,
+  /\bporqueria(s)?\b/i,
+  /\bmens[oa]s?\b/i,
+  /\btont[oa]s?\b/i,
+  /\bbrut[oa]s?\b/i,
+  /\bpayas[oa]s?\b/i,
+  /\bestafador(es|a|as)?\b/i,
+  /\bladron(es|a|as)?\b/i,
+  /\bfuck(ing|er|ed|s)?\b/i,
+  /\bshit(ty)?\b/i,
+  /\bbitch(es)?\b/i,
+  /\basshole(s)?\b/i,
+  /\bbastard(s)?\b/i,
+  /\bmoron(s)?\b/i,
+  /\bdumbass(es)?\b/i,
+  /\bscammer(s)?\b/i,
+];
+
+/**
+ * Detects insults or abusive language in customer messages (ES / EN)
+ * using accent-insensitive word-boundary checks.
+ */
+export function detectAbusiveLanguage(content: string): {
+  flagged: boolean;
+  matchedTerm?: string;
+} {
+  if (!content || typeof content !== 'string') {
+    return { flagged: false };
+  }
+  const normalized = normalizeForIntentMatch(content);
+  for (const pattern of ABUSIVE_PHRASE_PATTERNS) {
+    const match = normalized.match(pattern);
+    if (match) {
+      return { flagged: true, matchedTerm: match[0] };
+    }
+  }
+  for (const pattern of ABUSIVE_WORD_PATTERNS) {
+    const match = normalized.match(pattern);
+    if (match) {
+      return { flagged: true, matchedTerm: match[0] };
+    }
+  }
+  return { flagged: false };
+}
+
+/**
+ * Checks whether the conversation already contains a prior abuse warning or
+ * an earlier abusive customer message so repeated insults escalate to an admin.
+ */
+export function hasPriorAbuseWarning(
+  historyMessages: Array<Pick<AIMessage, 'senderType' | 'content'>>
+): boolean {
+  return historyMessages.some((msg) => {
+    if (!msg?.content) return false;
+    if (msg.senderType === 'AI') {
+      const norm = normalizeForIntentMatch(msg.content);
+      return (
+        norm.includes('banead') ||
+        norm.includes('baneo permanente') ||
+        norm.includes('permanent ban') ||
+        norm.includes('no esta permitido usar insultos')
+      );
+    }
+    if (msg.senderType === 'CUSTOMER') {
+      return detectAbusiveLanguage(msg.content).flagged;
+    }
+    return false;
+  });
+}
+
+export function buildAbuseWarningReply(params: {
+  businessName: string;
+  language?: 'es' | 'en';
+  isRepeatOffense: boolean;
+}): { replyText: string; requestHumanHandoff: boolean; handoffReason?: string } {
+  const biz = (params.businessName || 'nuestro negocio').trim();
+  const isEn = params.language === 'en';
+
+  if (params.isRepeatOffense) {
+    return {
+      replyText: isEn
+        ? `I already asked to keep the conversation respectful. Since the insults continue, I am reporting this chat to a ${biz} administrator. Please remember this behavior can lead to a permanent ban.`
+        : `Ya te pedí que mantengamos el respeto en la conversación. Como continúan los insultos, voy a reportar este chat con un administrador de ${biz}; recuerda que este comportamiento puede resultar en un baneo permanente.`,
+      requestHumanHandoff: true,
+      handoffReason: 'El cliente reincidió con insultos o lenguaje ofensivo en la conversación.',
+    };
+  }
+
+  return {
+    replyText: isEn
+      ? `Please keep things respectful. Insults or offensive language are not allowed here, and continuing could get you permanently banned. If you need help with anything from ${biz}, I am happy to assist you.`
+      : `Por favor, mantengamos el respeto. No debes usar insultos ni lenguaje ofensivo, ya que puedes ser baneado permanentemente. Si necesitas ayuda con algo de ${biz}, con gusto te atiendo.`,
+    requestHumanHandoff: false,
+  };
+}
+
+export type CustomerMessageIntentType =
+  | 'abuse'
+  | 'greeting'
+  | 'how_are_you'
+  | 'thanks'
+  | 'farewell'
+  | 'acknowledgment'
+  | 'identity_or_help'
+  | 'business_info'
+  | 'compatibility'
+  | 'service_query'
+  | 'product_query'
+  | 'general_chat';
+
+export interface CustomerMessageIntent {
+  type: CustomerMessageIntentType;
+  shouldSearchCatalog: boolean;
+  searchQuery: string;
+  hasCommercialIntent: boolean;
+}
+
+const GREETING_ONLY_WORDS = new Set([
+  'hola',
+  'holi',
+  'holis',
+  'buenas',
+  'buenos',
+  'buen',
+  'dia',
+  'dias',
+  'tarde',
+  'tardes',
+  'noche',
+  'noches',
+  'hey',
+  'hi',
+  'hello',
+  'que',
+  'tal',
+  'onda',
+  'saludos',
+  'disculpa',
+  'disculpe',
+  'oye',
+  'oiga',
+  'por',
+  'favor',
+  'porfa',
+  'amigo',
+  'amiga',
+  'bro',
+  'equipo',
+  'alguien',
+  'ahi',
+  'estan',
+  'estas',
+]);
+
+const CONVERSATIONAL_STOP_WORDS = new Set([
+  ...GREETING_ONLY_WORDS,
+  'soy',
+  'me',
+  'llamo',
+  'mi',
+  'mis',
+  'tu',
+  'tus',
+  'su',
+  'sus',
+  'te',
+  'se',
+  'lo',
+  'la',
+  'le',
+  'les',
+  'nos',
+  'el',
+  'los',
+  'las',
+  'un',
+  'una',
+  'uno',
+  'unos',
+  'unas',
+  'de',
+  'del',
+  'en',
+  'con',
+  'sin',
+  'para',
+  'por',
+  'pero',
+  'como',
+  'donde',
+  'cuando',
+  'porque',
+  'cual',
+  'cuales',
+  'quien',
+  'es',
+  'son',
+  'era',
+  'fue',
+  'ser',
+  'estar',
+  'estoy',
+  'esta',
+  'este',
+  'esto',
+  'ese',
+  'esa',
+  'eso',
+  'muy',
+  'mas',
+  'menos',
+  'algo',
+  'nada',
+  'todo',
+  'todos',
+  'bien',
+  'mal',
+  'bueno',
+  'gracias',
+  'muchas',
+  'mil',
+  'ok',
+  'okay',
+  'vale',
+  'va',
+  'sale',
+  'listo',
+  'perfecto',
+  'genial',
+  'excelente',
+  'claro',
+  'si',
+  'no',
+  'ya',
+  'solo',
+  'solamente',
+  'tambien',
+  'aqui',
+  'alla',
+  'hoy',
+  'manana',
+  'ayer',
+  'luego',
+  'ahora',
+  'quiero',
+  'quisiera',
+  'necesito',
+  'tengo',
+  'duda',
+  'pregunta',
+  'consulta',
+  'ayuda',
+  'ayudar',
+  'ayudarme',
+  'puedes',
+  'pueden',
+  'podrias',
+  'podrian',
+  'saber',
+  'ver',
+  'hacer',
+  'pasaba',
+  'saludar',
+  'dime',
+  'cuentame',
+  'hablame',
+  'tienen',
+  'tiene',
+  'hay',
+  'busco',
+  'buscar',
+  'buscando',
+  'precio',
+  'precios',
+  'cuanto',
+  'cuesta',
+  'cuestan',
+  'vale',
+  'valen',
+  'stock',
+  'disponible',
+  'disponibles',
+  'existencia',
+  'existencias',
+  'inventario',
+  'catalogo',
+  'venden',
+  'comprar',
+  'cotizar',
+  'cotizacion',
+  'jaja',
+  'jajaja',
+  'jajajaja',
+  'hehe',
+  'lol',
+  'the',
+  'and',
+  'for',
+  'with',
+  'you',
+  'your',
+  'can',
+  'help',
+  'please',
+  'thanks',
+  'thank',
+  'want',
+  'need',
+  'have',
+  'how',
+  'much',
+  'does',
+  'cost',
+  'price',
+  'stock',
+  'available',
+]);
+
+const COMMERCIAL_INTENT_REGEX =
+  /\b(precio|precios|cuanto\s+(cuesta|cuestan|vale|valen|sale|salen)|stock|disponible|disponibles|existencia|existencias|inventario|catalogo|producto|productos|articulo|articulos|pieza|piezas|refaccion|refacciones|repuesto|repuestos|sku|modelo|venden|comprar|cotizar|cotizacion|tienen|busco|buscando|pantalla|bateria|cargador|cable|funda|mica|accesorio|accesorios|balata|balatas|frenos|aceite|aceites|filtro|filtros|bujia|bujias|suspension|amortiguador|amortiguadores|llanta|llantas|disco|discos|transmision|ram|ssd|disco\s+duro|procesador|teclado|laptop|kilo|litro|abarrotes|price|prices|cost|available|inventory|catalog|product|products|part|parts|buy|quote)\b/i;
+
+const BUSINESS_INFO_REGEX =
+  /\b(horario|horarios|hora|horas|abren|cierran|abierto|abierta|ubicacion|direccion|donde\s+estan|donde\s+se\s+encuentran|como\s+llego|telefono|telefonos|whatsapp|contacto|correo|email|sucursal|sucursales|envio|envios|metodo\s+de\s+pago|metodos\s+de\s+pago|aceptan\s+tarjeta|hours|location|address|phone|contact|shipping|payment)\b/i;
+
+const COMPATIBILITY_REGEX =
+  /\b(compatible|compatibilidad|le\s+queda|sirve\s+para|funciona\s+con|funciona\s+para|le\s+sirve|compatibility|fits\s+for)\b/i;
+
+const SERVICE_QUERY_REGEX =
+  /\b(servicio|servicios|reparacion|reparaciones|reparar|reparan|instalacion|instalar|instalan|mantenimiento|cambio\s+de|cambiar|arreglar|arreglan|diagnostico|taller|afinacion|alineacion|balanceo|cambio\s+de\s+aceite|frenos|suspension|mecanica|mecanico|hojalateria|pintura|scanner|escaneo|no\s+enciende|no\s+carga|se\s+mojo|pantalla\s+rota|formateo|limpieza|ensamble|antivirus|service|services|repair|install|maintenance)\b/i;
+
+/**
+ * Classifies a customer message so greetings and small talk never trigger
+ * unnecessary catalog/tool searches, while real product/service/business queries do.
+ */
+export function classifyCustomerMessageIntent(content: string): CustomerMessageIntent {
+  const normalized = normalizeForIntentMatch(content);
+  if (!normalized) {
+    return {
+      type: 'general_chat',
+      shouldSearchCatalog: false,
+      searchQuery: '',
+      hasCommercialIntent: false,
+    };
+  }
+
+  if (detectAbusiveLanguage(content).flagged) {
+    return {
+      type: 'abuse',
+      shouldSearchCatalog: false,
+      searchQuery: '',
+      hasCommercialIntent: false,
+    };
+  }
+
+  const hasCommercialIntent = COMMERCIAL_INTENT_REGEX.test(normalized);
+
+  if (BUSINESS_INFO_REGEX.test(normalized)) {
+    return {
+      type: 'business_info',
+      shouldSearchCatalog: true,
+      searchQuery: normalized,
+      hasCommercialIntent: true,
+    };
+  }
+
+  if (COMPATIBILITY_REGEX.test(normalized)) {
+    return {
+      type: 'compatibility',
+      shouldSearchCatalog: true,
+      searchQuery: normalized,
+      hasCommercialIntent: true,
+    };
+  }
+
+  if (SERVICE_QUERY_REGEX.test(normalized)) {
+    const tokens = normalized
+      .replace(/[^a-z0-9\s-]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2 && !CONVERSATIONAL_STOP_WORDS.has(w));
+    return {
+      type: 'service_query',
+      shouldSearchCatalog: true,
+      searchQuery: tokens.join(' ') || normalized,
+      hasCommercialIntent: true,
+    };
+  }
+
+  const rawWords = normalized
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  // Normalize elongated greetings like "holaaaa" -> "hola", "buenaaas" -> "buenas"
+  const canonicalGreetingWords = rawWords.map((w) =>
+    w
+      .replace(/^hola+$/i, 'hola')
+      .replace(/^buena+s$/i, 'buenas')
+      .replace(/^hey+$/i, 'hey')
+      .replace(/^hi+$/i, 'hi')
+      .replace(/^hello+$/i, 'hello')
+  );
+
+  // Pure greeting: every word is a greeting/filler word
+  if (
+    canonicalGreetingWords.length > 0 &&
+    canonicalGreetingWords.every((w) => GREETING_ONLY_WORDS.has(w))
+  ) {
+    return {
+      type: 'greeting',
+      shouldSearchCatalog: false,
+      searchQuery: '',
+      hasCommercialIntent: false,
+    };
+  }
+
+  // How are you / casual check-in (without commercial intent)
+  if (
+    !hasCommercialIntent &&
+    /\b(como\s+estas|como\s+andas|todo\s+bien|que\s+tal\s+estas|como\s+te\s+va|how\s+are\s+you|how\s+r\s+u)\b/i.test(
+      normalized
+    )
+  ) {
+    return {
+      type: 'how_are_you',
+      shouldSearchCatalog: false,
+      searchQuery: '',
+      hasCommercialIntent: false,
+    };
+  }
+
+  // Thanks (without commercial intent)
+  if (
+    !hasCommercialIntent &&
+    /\b(gracias|muchas\s+gracias|mil\s+gracias|te\s+agradezco|agradecid[oa]|thanks|thank\s+you|thx)\b/i.test(
+      normalized
+    ) &&
+    rawWords.length <= 10
+  ) {
+    return {
+      type: 'thanks',
+      shouldSearchCatalog: false,
+      searchQuery: '',
+      hasCommercialIntent: false,
+    };
+  }
+
+  // Farewell (without commercial intent)
+  if (
+    !hasCommercialIntent &&
+    /\b(adios|hasta\s+luego|nos\s+vemos|chao|chau|bye|goodbye|me\s+retiro|que\s+tengas\s+buen\s+dia|excelente\s+dia|igualmente)\b/i.test(
+      normalized
+    ) &&
+    rawWords.length <= 10
+  ) {
+    return {
+      type: 'farewell',
+      shouldSearchCatalog: false,
+      searchQuery: '',
+      hasCommercialIntent: false,
+    };
+  }
+
+  // Identity / general help opener (e.g. "Hola, soy Juan. Quisiera hacer una consulta." or "tengo una duda")
+  if (
+    !hasCommercialIntent &&
+    /\b(quien\s+eres|eres\s+un\s+bot|eres\s+una\s+ia|eres\s+humano|eres\s+real|que\s+puedes\s+hacer|que\s+hacen|en\s+que\s+me\s+puedes\s+ayudar|como\s+me\s+puedes\s+ayudar|necesito\s+ayuda|me\s+puedes\s+ayudar|puedes\s+ayudarme|tengo\s+una\s+duda|tengo\s+una\s+pregunta|quiero\s+hacer\s+una\s+consulta|quisiera\s+hacer\s+una\s+consulta|puedo\s+hacer\s+una\s+pregunta|solo\s+pasaba\s+a\s+saludar|who\s+are\s+you|can\s+you\s+help\s+me|i\s+have\s+a\s+question)\b/i.test(
+      normalized
+    )
+  ) {
+    return {
+      type: 'identity_or_help',
+      shouldSearchCatalog: false,
+      searchQuery: '',
+      hasCommercialIntent: false,
+    };
+  }
+
+  // Short acknowledgment / reaction (e.g. "ok", "perfecto", "vale", "jajaja", "entendido")
+  const searchTokens = canonicalGreetingWords.filter(
+    (w) => w.length >= 2 && !CONVERSATIONAL_STOP_WORDS.has(w)
+  );
+
+  if (!hasCommercialIntent && searchTokens.length === 0) {
+    return {
+      type: 'acknowledgment',
+      shouldSearchCatalog: false,
+      searchQuery: '',
+      hasCommercialIntent: false,
+    };
+  }
+
+  // Product / catalog query only when there is commercial intent or specific product/model keywords
+  if (hasCommercialIntent || searchTokens.length > 0) {
+    return {
+      type: 'product_query',
+      shouldSearchCatalog: true,
+      searchQuery: searchTokens.join(' '),
+      hasCommercialIntent,
+    };
+  }
+
+  return {
+    type: 'general_chat',
+    shouldSearchCatalog: false,
+    searchQuery: '',
+    hasCommercialIntent: false,
+  };
+}
+
+/**
+ * Generates warm, natural replies for non-catalog conversational turns
+ * (greetings, small talk, thanks, farewells) in friendly "tu" tone.
+ */
+export function buildNaturalSmallTalkReply(params: {
+  intentType: CustomerMessageIntentType;
+  businessName: string;
+  language?: 'es' | 'en';
+  customerMessage?: string;
+}): string {
+  const biz = (params.businessName || 'nuestro negocio').trim();
+  const isEn = params.language === 'en';
+  const normMsg = normalizeForIntentMatch(params.customerMessage || '');
+
+  switch (params.intentType) {
+    case 'greeting': {
+      if (isEn) {
+        return `Hi there! Welcome to ${biz}. How can I help you today?`;
+      }
+      if (/\bbuenos\s+dias\b/.test(normMsg)) {
+        return `¡Buenos días! Bienvenido a ${biz}. ¿Cómo estás? ¿En qué te puedo ayudar hoy?`;
+      }
+      if (/\bbuenas\s+tardes\b/.test(normMsg)) {
+        return `¡Buenas tardes! Qué gusto saludarte desde ${biz}. ¿En qué te puedo ayudar hoy?`;
+      }
+      if (/\bbuenas\s+noches\b/.test(normMsg)) {
+        return `¡Buenas noches! Bienvenido a ${biz}. ¿En qué te puedo ayudar?`;
+      }
+      return `¡Hola! ¿Cómo estás? Bienvenido a ${biz}, dime en qué te puedo ayudar hoy.`;
+    }
+    case 'how_are_you':
+      return isEn
+        ? `Doing great, thanks for asking! How are you? Let me know if there is anything I can help you with at ${biz}.`
+        : `¡Todo muy bien por aquí, gracias por preguntar! ¿Cómo estás tú? Dime en qué te puedo ayudar hoy en ${biz}.`;
+    case 'thanks':
+      return isEn
+        ? 'You are very welcome! If you need anything else, just let me know.'
+        : '¡Con mucho gusto! Si necesitas algo más, aquí estoy para ayudarte.';
+    case 'farewell':
+      return isEn
+        ? `Take care! Have a great day, and reach out anytime you need something from ${biz}.`
+        : `¡Hasta luego! Que tengas un excelente día. Cuando necesites algo de ${biz}, aquí estamos.`;
+    case 'acknowledgment':
+      return isEn
+        ? 'Sounds good! Just message me whenever you need anything else.'
+        : '¡Perfecto! Cualquier otra cosa que necesites, aquí estoy.';
+    case 'identity_or_help':
+      return isEn
+        ? `I am the ${formatAssistantDisplayName(biz)}. I can help you check products, prices, stock, services, hours, or location, or connect you with someone from the team. What can I help you with?`
+        : `¡Claro! Soy el asistente de ${biz}. Te puedo ayudar a revisar productos, precios, existencias, servicios, horarios o ubicación, o pasarte con alguien del equipo si lo prefieres. Cuéntame, ¿qué necesitas?`;
+    case 'general_chat':
+    default:
+      return isEn
+        ? `I am here to help! Tell me what you are looking for or what question you have about ${biz}.`
+        : `¡Claro! Cuéntame un poco más, ¿en qué te puedo ayudar hoy en ${biz}?`;
+  }
 }

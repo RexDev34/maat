@@ -3,5 +3,9 @@ packages:
   - 'packages/*'
   - 'functions'
 allowBuilds:
-  sharp: set this to true or false
-  unrs-resolver: set this to true or false
+  '@firebase/util': true
+  '@parcel/watcher': true
+  core-js: true
+  protobufjs: true
+  sharp: true
+  unrs-resolver: true

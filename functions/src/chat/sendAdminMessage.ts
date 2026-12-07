@@ -102,11 +102,13 @@ export const sendAdminMessage = onCall(
         assignedAdminId: conv.assignedAdminId || member.uid,
         assignedAdminName: conv.assignedAdminName || member.name || "Administrador",
         lastMessage: content.slice(0, 240),
+        lastMessagePreview: content.slice(0, 120),
         lastMessageAt: now,
         lastMessageSenderType: "ADMIN",
         unreadByAdmin: 0,
         unreadByCustomer: (conv.unreadByCustomer || 0) + 1,
         pendingSuggestion: null,
+        typingByAdminAt: null,
         updatedAt: now,
       });
 

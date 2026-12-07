@@ -35,4 +35,5 @@ export interface VerifiedBusinessMember extends AuthenticatedActor {
   role: "OWNER" | "ADMIN" | "MANAGER" | "CASHIER";
   status: "active";
   permissions: string[];
+  businessData?: Record<string, any>;
 }

@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
+import { FieldValue } from 'firebase-admin/firestore';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
+
+const MAX_OWNED_BUSINESSES_PER_USER = 10;
 
 export async function POST(req: Request) {
   try {
@@ -9,67 +12,104 @@ export async function POST(req: Request) {
     }
 
     if (!adminAuth || !adminDb) {
-      return NextResponse.json({ error: 'Servicio de autenticación no inicializado en servidor.' }, { status: 500 });
+      return NextResponse.json({ error: 'Servicio de autenticación no inicializado en servidor.' }, { status: 503 });
     }
 
-    const token = authHeader.split('Bearer ')[1];
+    const token = authHeader.slice('Bearer '.length).trim();
     let decodedToken;
     try {
-      decodedToken = await adminAuth.verifyIdToken(token);
+      decodedToken = await adminAuth.verifyIdToken(token, true);
     } catch {
       return NextResponse.json({ error: 'Token de sesión inválido o expirado.' }, { status: 401 });
     }
 
     const authenticatedUid = decodedToken.uid;
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Cuerpo de solicitud inválido.' }, { status: 400 });
+    }
+
     const { businessName, displayName } = body;
 
     if (!businessName || typeof businessName !== 'string' || businessName.trim().length === 0) {
       return NextResponse.json({ error: 'El nombre del negocio es obligatorio.' }, { status: 400 });
     }
 
-    const trimmedBusinessName = businessName.trim();
+    const trimmedBusinessName = businessName.trim().slice(0, 120);
+    const safeDisplayName =
+      typeof displayName === 'string' && displayName.trim().length > 0
+        ? displayName.trim().slice(0, 120)
+        : decodedToken.name || 'Owner';
 
-    // 1. Create the business document with verified ownerId
+    // Guard against unbounded business creation
+    const existingOwnedSnap = await adminDb
+      .collection('businesses')
+      .where('ownerId', '==', authenticatedUid)
+      .limit(MAX_OWNED_BUSINESSES_PER_USER)
+      .get();
+
+    if (existingOwnedSnap.size >= MAX_OWNED_BUSINESSES_PER_USER) {
+      return NextResponse.json(
+        { error: 'Has alcanzado el límite máximo de negocios permitidos para esta cuenta.' },
+        { status: 429 }
+      );
+    }
+
+    const now = new Date();
     const businessRef = adminDb.collection('businesses').doc();
-    await businessRef.set({
-      name: trimmedBusinessName,
-      createdAt: new Date(),
-      subscriptionStatus: 'active',
-      plan: 'FREE',
-      ownerId: authenticatedUid,
-    });
-
-    // 2. Add as OWNER in employees subcollection
-    await businessRef.collection('employees').doc(authenticatedUid).set({
-      email: decodedToken.email || '',
-      displayName: displayName || decodedToken.name || 'Owner',
-      role: 'OWNER',
-      joinedAt: new Date(),
-      isActive: true,
-    });
-
-    // 3. Create or update the user document with RBAC Role bound strictly to authenticatedUid
+    const canonicalMemberRef = adminDb
+      .collection('businessMembers')
+      .doc(`${businessRef.id}_${authenticatedUid}`);
     const userRef = adminDb.collection('users').doc(authenticatedUid);
+
     const membershipData = {
       businessId: businessRef.id,
       businessName: trimmedBusinessName,
       role: 'OWNER',
     };
 
-    await userRef.set({
-      email: decodedToken.email || '',
-      displayName: displayName || decodedToken.name || '',
+    const batch = adminDb.batch();
+
+    batch.set(businessRef, {
+      name: trimmedBusinessName,
+      createdAt: now,
+      subscriptionStatus: 'active',
+      plan: 'FREE',
+      ownerId: authenticatedUid,
+    });
+
+    batch.set(canonicalMemberRef, {
       businessId: businessRef.id,
-      currentBusinessId: businessRef.id,
+      userId: authenticatedUid,
+      email: decodedToken.email || '',
+      displayName: safeDisplayName,
       role: 'OWNER',
-      memberships: [membershipData],
-      updatedAt: new Date(),
-    }, { merge: true });
+      status: 'active',
+      joinedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    // Use arrayUnion so existing memberships are NEVER overwritten
+    batch.set(
+      userRef,
+      {
+        email: decodedToken.email || '',
+        displayName: safeDisplayName,
+        businessId: businessRef.id,
+        currentBusinessId: businessRef.id,
+        role: 'OWNER',
+        memberships: FieldValue.arrayUnion(membershipData),
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+
+    await batch.commit();
 
     return NextResponse.json({ success: true, businessId: businessRef.id });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Error during onboarding:', error);
-    return NextResponse.json({ error: error.message || 'Error interno en onboarding.' }, { status: 500 });
+    return NextResponse.json({ error: 'Error interno en onboarding.' }, { status: 500 });
   }
 }

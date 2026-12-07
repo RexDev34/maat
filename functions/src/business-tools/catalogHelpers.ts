@@ -7,10 +7,43 @@ import {
   PublicServiceSummary,
 } from "../shared/types";
 import { paths } from "../shared/firestore";
+import { getServerCached } from "../shared/cache";
 import { verifyConversationAccess } from "../security/ownership";
 import { verifyBusinessMember } from "../security/authorization";
 import { enforceRateLimit } from "../security/rateLimits";
 import { permissionDeniedError } from "../shared/errors";
+
+const BIZ_META_TTL_MS = 5 * 60_000;
+const AI_CONFIG_TTL_MS = 2 * 60_000;
+const AI_KNOWLEDGE_TTL_MS = 2 * 60_000;
+const PRODUCTS_CACHE_TTL_MS = 60_000;
+const SERVICES_CACHE_TTL_MS = 2 * 60_000;
+
+export async function getCachedBusinessMeta(
+  businessId: string,
+  preloadedBusinessData?: Record<string, any>
+): Promise<Record<string, any>> {
+  if (preloadedBusinessData) return preloadedBusinessData;
+  return getServerCached(
+    `biz_meta:${businessId}`,
+    async () => {
+      const snap = await paths.business(businessId).get();
+      return snap.exists ? snap.data() || {} : {};
+    },
+    BIZ_META_TTL_MS
+  );
+}
+
+export async function getCachedAIConfig(businessId: string): Promise<AIConfig | null> {
+  return getServerCached(
+    `ai_config:${businessId}`,
+    async () => {
+      const snap = await paths.aiConfig(businessId).get();
+      return snap.exists ? (snap.data() as AIConfig) : null;
+    },
+    AI_CONFIG_TTL_MS
+  );
+}
 
 export async function verifyToolContext(
   request: CallableRequest<any>,
@@ -23,12 +56,15 @@ export async function verifyToolContext(
   businessData: Record<string, any>;
 }> {
   let actorUid = "";
+  let preloadedBizData: Record<string, any> | undefined;
+
   if (conversationId) {
     const access = await verifyConversationAccess(request, businessId, conversationId, false);
     actorUid = access.actorUid;
   } else {
     const member = await verifyBusinessMember(request, businessId);
     actorUid = member.uid;
+    preloadedBizData = member.businessData;
   }
 
   await enforceRateLimit({
@@ -37,24 +73,21 @@ export async function verifyToolContext(
     bucket: "business_tool",
   });
 
-  const [bizSnap, aiConfigSnap] = await Promise.all([
-    paths.business(businessId).get(),
-    paths.aiConfig(businessId).get(),
+  const [businessData, aiConfig] = await Promise.all([
+    getCachedBusinessMeta(businessId, preloadedBizData),
+    getCachedAIConfig(businessId),
   ]);
 
-  const businessData = bizSnap.exists ? bizSnap.data() || {} : {};
-  const currency = String(businessData.settings?.currency || "MXN");
+  const currency = String(businessData.settings?.currency || businessData.currency || "MXN");
 
-  if (aiConfigSnap.exists) {
-    const aiConfig = aiConfigSnap.data() as AIConfig;
-    if (
-      Array.isArray(aiConfig.enabledTools) &&
-      !aiConfig.enabledTools.includes(toolName)
-    ) {
-      permissionDeniedError(
-        `La herramienta "${toolName}" se encuentra deshabilitada en la configuracion del negocio.`
-      );
-    }
+  if (
+    aiConfig &&
+    Array.isArray(aiConfig.enabledTools) &&
+    !aiConfig.enabledTools.includes(toolName)
+  ) {
+    permissionDeniedError(
+      `La herramienta "${toolName}" se encuentra deshabilitada en la configuracion del negocio.`
+    );
   }
 
   return {
@@ -152,9 +185,80 @@ export function sanitizePublicService(
 }
 
 export async function fetchActiveKnowledge(businessId: string): Promise<AIKnowledgeEntry[]> {
-  const snap = await paths.aiKnowledge(businessId).where("isActive", "==", true).limit(100).get();
-  return snap.docs.map((d) => ({
-    id: d.id,
-    ...(d.data() as Omit<AIKnowledgeEntry, "id">),
-  }));
+  return getServerCached(
+    `ai_knowledge:${businessId}`,
+    async () => {
+      const snap = await paths
+        .aiKnowledge(businessId)
+        .where("isActive", "==", true)
+        .limit(100)
+        .get();
+      return snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<AIKnowledgeEntry, "id">),
+      }));
+    },
+    AI_KNOWLEDGE_TTL_MS
+  );
+}
+
+/**
+ * Warm-instance cached product docs (60s TTL) shared across catalog helpers and chat.
+ */
+export async function getCachedActiveProductDocs(
+  businessId: string
+): Promise<Array<{ id: string; data: Record<string, any> }>> {
+  return getServerCached<Array<{ id: string; data: Record<string, any> }>>(
+    `biz_products:${businessId}`,
+    async () => {
+      const snap = await paths.products(businessId).limit(200).get();
+      return snap.docs
+        .filter((d) => d.data().isActive !== false)
+        .map((d) => ({ id: d.id, data: d.data() }));
+    },
+    PRODUCTS_CACHE_TTL_MS
+  );
+}
+
+/**
+ * Warm-instance cached product list (60s TTL) for fuzzy search and compatibility tools.
+ * Do NOT use for exact checkout validation or live-by-ID stock checks.
+ */
+export async function fetchCachedActiveProducts(
+  businessId: string,
+  currency = "MXN"
+): Promise<PublicProductSummary[]> {
+  const rawDocs = await getCachedActiveProductDocs(businessId);
+  return rawDocs.map((d) => sanitizePublicProduct(d.data, d.id, currency));
+}
+
+/**
+ * Warm-instance cached public service docs (2m TTL) shared across catalog helpers and chat.
+ */
+export async function getCachedPublicServiceDocs(
+  businessId: string
+): Promise<Array<{ id: string; data: Record<string, any> }>> {
+  return getServerCached<Array<{ id: string; data: Record<string, any> }>>(
+    `biz_services:${businessId}`,
+    async () => {
+      const snap = await paths.services(businessId).limit(100).get();
+      return snap.docs
+        .filter((d) => d.data().isPublic !== false)
+        .map((d) => ({ id: d.id, data: d.data() }));
+    },
+    SERVICES_CACHE_TTL_MS
+  );
+}
+
+/**
+ * Warm-instance cached public services list (2m TTL).
+ */
+export async function fetchCachedPublicServices(
+  businessId: string,
+  currency = "MXN"
+): Promise<PublicServiceSummary[]> {
+  const rawDocs = await getCachedPublicServiceDocs(businessId);
+  return rawDocs
+    .map((d) => sanitizePublicService(d.data, d.id, currency))
+    .filter((s) => s.isAvailable);
 }

@@ -8,6 +8,7 @@ import CustomerDetailsModal from '@/components/customers/CustomerDetailsModal';
 import { canCreate } from '@/lib/subscriptions';
 import LimitReachedModal from '@/components/subscription/LimitReachedModal';
 import { PhoneInput } from '@/components/ui/PhoneInput';
+import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
 import { useTranslation } from '@/context/LanguageContext';
 import { useAlertModal } from '@/context/AlertModalContext';
 
@@ -125,7 +126,7 @@ export default function CustomersPage() {
         </div>
         <button 
           onClick={handleCreate}
-          className="min-w-[170px] h-11 bg-primary text-background font-semibold px-5 rounded-xl hover:shadow-[0_0_15px_rgba(32,201,151,0.3)] transition-all flex items-center justify-center gap-2 shrink-0"
+          className="w-full md:w-auto sm:min-w-[170px] h-11 bg-primary text-background font-semibold px-5 rounded-xl hover:shadow-[0_0_15px_rgba(32,201,151,0.3)] transition-all flex items-center justify-center gap-2 shrink-0 cursor-pointer"
         >
           <svg className="w-5 h-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -145,14 +146,14 @@ export default function CustomersPage() {
             placeholder={t('customers.searchPlaceholder')}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-input/50 border border-white/5 rounded-xl pl-10 pr-4 py-2.5 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all"
+            className="w-full bg-input/50 border border-white/10 rounded-xl pl-10 pr-4 py-2.5 text-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all"
           />
         </div>
       </div>
 
       {/* Data Table */}
       <div className="glass-panel rounded-2xl border border-white/5 overflow-hidden">
-        <div className="overflow-x-auto">
+        <ScrollIndicatorArea direction="horizontal" fadeFromClass="from-[#101620]/90">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-white/5 bg-white/[0.02]">
@@ -222,7 +223,7 @@ export default function CustomersPage() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollIndicatorArea>
       </div>
 
       {/* Customer Modal */}
@@ -240,20 +241,25 @@ export default function CustomersPage() {
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="relative w-full max-w-lg bg-card glass-panel border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+              className="relative w-full max-w-lg bg-card glass-panel border border-white/10 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]"
             >
-              <div className="p-6 border-b border-white/5 flex items-center justify-between sticky top-0 bg-card/80 backdrop-blur-md z-10 shrink-0">
+              <div className="p-5 sm:p-6 border-b border-white/5 flex items-center justify-between sticky top-0 bg-card/80 backdrop-blur-md z-10 shrink-0">
                 <h2 className="text-xl font-semibold text-foreground truncate min-w-0 pr-4">
                   {editingCustomer ? t('customers.modalEditTitle') : t('customers.modalAddTitle')}
                 </h2>
-                <button onClick={() => setIsModalOpen(false)} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all shrink-0">
+                <button onClick={() => setIsModalOpen(false)} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all shrink-0 cursor-pointer">
                   <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                   </svg>
                 </button>
               </div>
 
-              <div className="p-6 overflow-y-auto custom-scrollbar">
+              <ScrollIndicatorArea
+                direction="vertical"
+                className="flex-1 min-h-0"
+                contentClassName="p-4 sm:p-6 overflow-x-hidden"
+                fadeFromClass="from-[#101620]/90"
+              >
                 {error && (
                   <div className="mb-6 p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 text-sm">
                     {error}
@@ -262,12 +268,12 @@ export default function CustomersPage() {
                 <form id="customerForm" onSubmit={handleSave} className="space-y-4">
                   <div>
                     <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.fullName')}</label>
-                    <input required type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full h-11 bg-input/50 border border-white/5 rounded-xl px-4 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all text-sm outline-none" placeholder="John Doe" />
+                    <input required type="text" value={name} onChange={(e) => setName(e.target.value)} className="w-full h-11 bg-input/50 border border-white/10 rounded-xl px-4 text-foreground focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all text-sm outline-none" placeholder="John Doe" />
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.email')}</label>
-                      <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full h-11 bg-input/50 border border-white/5 rounded-xl px-4 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all text-sm outline-none" placeholder="john@example.com" />
+                      <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full h-11 bg-input/50 border border-white/10 rounded-xl px-4 text-foreground focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all text-sm outline-none" placeholder="john@example.com" />
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.phone')}</label>
@@ -276,20 +282,20 @@ export default function CustomersPage() {
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.address')}</label>
-                    <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full h-11 bg-input/50 border border-white/5 rounded-xl px-4 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all text-sm outline-none" placeholder="123 Main St, City" />
+                    <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full h-11 bg-input/50 border border-white/10 rounded-xl px-4 text-foreground focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all text-sm outline-none" placeholder="123 Main St, City" />
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-text-secondary mb-1.5 min-h-[22px] flex items-center">{t('customers.notes')}</label>
-                    <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full bg-input/50 border border-white/5 rounded-xl px-4 py-2.5 text-foreground focus:border-secondary focus:ring-1 focus:ring-secondary transition-all resize-none text-sm outline-none" placeholder="Any special requirements..." />
+                    <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full bg-input/50 border border-white/10 rounded-xl px-4 py-2.5 text-foreground focus:border-primary focus:ring-2 focus:ring-primary/40 transition-all resize-none text-sm outline-none" placeholder="Any special requirements..." />
                   </div>
                 </form>
-              </div>
+              </ScrollIndicatorArea>
 
-              <div className="p-6 border-t border-white/5 bg-card/80 backdrop-blur-md flex justify-end gap-3 shrink-0">
-                <button type="button" onClick={() => setIsModalOpen(false)} disabled={saving} className="min-w-[110px] h-11 px-5 rounded-xl font-medium text-text-secondary hover:text-foreground hover:bg-white/5 transition-all flex items-center justify-center text-center">
+              <div className="p-4 sm:p-6 border-t border-white/5 bg-card/80 backdrop-blur-md flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 shrink-0">
+                <button type="button" onClick={() => setIsModalOpen(false)} disabled={saving} className="w-full sm:w-auto sm:min-w-[110px] h-11 px-5 rounded-xl font-medium text-text-secondary hover:text-foreground hover:bg-white/5 border border-white/10 sm:border-transparent transition-all flex items-center justify-center text-center cursor-pointer">
                   {t('common.cancel')}
                 </button>
-                <button type="submit" form="customerForm" disabled={saving} className="min-w-[165px] h-11 bg-gradient-to-r from-primary to-accent text-background font-semibold px-6 rounded-xl hover:shadow-[0_0_20px_rgba(32,201,151,0.4)] transition-all disabled:opacity-50 flex items-center justify-center text-center">
+                <button type="submit" form="customerForm" disabled={saving} className="w-full sm:w-auto sm:min-w-[165px] h-11 bg-gradient-to-r from-primary to-accent text-background font-semibold px-6 rounded-xl hover:shadow-[0_0_20px_rgba(32,201,151,0.4)] transition-all disabled:opacity-50 flex items-center justify-center text-center cursor-pointer">
                   {saving ? t('common.saving') : t('customers.saveCustomer')}
                 </button>
               </div>

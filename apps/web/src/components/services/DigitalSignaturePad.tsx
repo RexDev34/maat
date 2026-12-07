@@ -2,6 +2,7 @@
 
 import React, { useRef, useState, useEffect } from 'react';
 import { validateCustomerSignature } from '@maat/core';
+import { useTranslation } from '@/context/LanguageContext';
 
 interface DigitalSignaturePadProps {
   customerName: string;
@@ -16,6 +17,7 @@ export function DigitalSignaturePad({
   onOpenPolicies,
   isLoading = false,
 }: DigitalSignaturePadProps) {
+  const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasStroke, setHasStroke] = useState(false);
@@ -123,31 +125,31 @@ export function DigitalSignaturePad({
     setValidationError(null);
 
     if (!termsAccepted) {
-      setValidationError('Debes marcar la casilla aceptando los términos y la política de resguardo a 30 días.');
+      setValidationError(t('digitalSignature.errTermsRequired'));
       return;
     }
 
     if (!signerName.trim()) {
-      setValidationError('Ingresa tu nombre completo para validar la firma.');
+      setValidationError(t('digitalSignature.errNameRequired'));
       return;
     }
 
     if (!hasStroke || !canvasRef.current) {
-      setValidationError('Por favor dibuja tu firma en el recuadro antes de continuar.');
+      setValidationError(t('digitalSignature.errStrokeRequired'));
       return;
     }
 
     const dataUrl = canvasRef.current.toDataURL('image/png');
     const validation = validateCustomerSignature(dataUrl);
     if (!validation.valid) {
-      setValidationError(validation.reason || 'Firma digital no válida.');
+      setValidationError(validation.reason || t('digitalSignature.errInvalidSignature'));
       return;
     }
 
     try {
       await onConfirmSignature(dataUrl, signerName.trim());
     } catch (err: any) {
-      setValidationError(err.message || 'Error al guardar la firma digital.');
+      setValidationError(err.message || t('digitalSignature.errSaveFailed'));
     }
   };
 
@@ -155,13 +157,13 @@ export function DigitalSignaturePad({
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="space-y-1">
         <label className="block text-xs font-semibold text-foreground">
-          Nombre de quien firma:
+          {t('digitalSignature.signerNameLabel')}
         </label>
         <input
           type="text"
           value={signerName}
           onChange={(e) => setSignerName(e.target.value)}
-          placeholder="Nombre y Apellidos"
+          placeholder={t('digitalSignature.signerNamePlaceholder')}
           required
           disabled={isLoading}
           className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/10 text-foreground text-sm focus:outline-none focus:border-primary transition"
@@ -171,7 +173,7 @@ export function DigitalSignaturePad({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <label className="text-xs font-semibold text-foreground">
-            Traza tu firma aquí (con el dedo o ratón):
+            {t('digitalSignature.drawSignatureLabel')}
           </label>
           <button
             type="button"
@@ -179,7 +181,7 @@ export function DigitalSignaturePad({
             disabled={!hasStroke || isLoading}
             className="text-xs text-text-secondary hover:text-rose-400 transition disabled:opacity-30 disabled:hover:text-text-secondary"
           >
-            Borrar firma
+            {t('digitalSignature.clearSignature')}
           </button>
         </div>
 
@@ -197,7 +199,7 @@ export function DigitalSignaturePad({
           />
           {!hasStroke && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-text-secondary text-xs opacity-50 select-none">
-              Dibuja tu firma en este espacio
+              {t('digitalSignature.drawPrompt')}
             </div>
           )}
           <div className="absolute bottom-2 left-4 right-4 border-b border-white/10 pointer-events-none" />
@@ -215,8 +217,8 @@ export function DigitalSignaturePad({
             className="mt-0.5 w-4 h-4 rounded text-primary focus:ring-0 bg-background border-border"
           />
           <span className="leading-relaxed">
-            He leído y acepto los <strong>Términos de Servicio</strong>, la <strong>Garantía de 30 días</strong> y la{' '}
-            <strong className="text-amber-300">Cláusula de Resguardo y Abandono a 30 días naturales</strong> (facultando la venta del bien para recuperación de costos en caso de no ser retirado tras dicho plazo).
+            {t('digitalSignature.termsAgreementPrefix')} <strong>{t('digitalSignature.termsOfService')}</strong>, {t('digitalSignature.warrantyClause')} {t('digitalSignature.abandonmentNotice') ? '' : ''}
+            <strong className="text-amber-300"> {t('digitalSignature.abandonmentClause')} </strong> {t('digitalSignature.abandonmentNotice')}
           </span>
         </label>
 
@@ -227,7 +229,7 @@ export function DigitalSignaturePad({
               onClick={onOpenPolicies}
               className="text-xs text-primary hover:underline font-medium inline-flex items-center gap-1"
             >
-              Consultar póliza legal completa (Garantía, Resguardo y Privacidad) →
+              {t('digitalSignature.viewPoliciesLink')}
             </button>
           </div>
         )}
@@ -250,14 +252,14 @@ export function DigitalSignaturePad({
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
             </svg>
-            Registrando firma...
+            {t('digitalSignature.savingBtn')}
           </>
         ) : (
           <>
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
             </svg>
-            Firmar y Aceptar Nota de Remisión
+            {t('digitalSignature.confirmBtn')}
           </>
         )}
       </button>

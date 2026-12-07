@@ -53,6 +53,15 @@ export function RemissionNoteScreen({ token, onBack, onOpenChat }: RemissionNote
     loadData();
   }, [token]);
 
+  const MAX_SIGNATURE_POINTS = 1800;
+
+  const appendClampedPoint = (rawX: number, rawY: number) => {
+    if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
+    const x = Math.max(0, Math.min(400, Number(rawX.toFixed(1))));
+    const y = Math.max(0, Math.min(160, Number(rawY.toFixed(1))));
+    setPoints((prev) => (prev.length >= MAX_SIGNATURE_POINTS ? prev : [...prev, { x, y }]));
+  };
+
   // Touch Gesture Capture for Digital Signature
   const panResponder = useRef(
     PanResponder.create({
@@ -60,11 +69,11 @@ export function RemissionNoteScreen({ token, onBack, onOpenChat }: RemissionNote
       onMoveShouldSetPanResponder: () => true,
       onPanResponderGrant: (evt) => {
         const { locationX, locationY } = evt.nativeEvent;
-        setPoints((prev) => [...prev, { x: locationX, y: locationY }]);
+        appendClampedPoint(locationX, locationY);
       },
       onPanResponderMove: (evt) => {
         const { locationX, locationY } = evt.nativeEvent;
-        setPoints((prev) => [...prev, { x: locationX, y: locationY }]);
+        appendClampedPoint(locationX, locationY);
       },
     })
   ).current;
@@ -94,16 +103,16 @@ export function RemissionNoteScreen({ token, onBack, onOpenChat }: RemissionNote
 
     setSubmittingSign(true);
     try {
-      // Build simple SVG path string from points
-      const pathData = points.reduce((acc, pt, idx) => {
-        return idx === 0 ? `M ${pt.x} ${pt.y}` : `${acc} L ${pt.x} ${pt.y}`;
-      }, '');
-      const svgSignature = `<svg viewBox="0 0 400 150" xmlns="http://www.w3.org/2000/svg"><path d="${pathData}" stroke="#00f5b4" stroke-width="3" fill="none" stroke-linecap="round"/></svg>`;
+      // Encode signature as safe bounded numeric stroke points (no raw inline SVG/HTML)
+      const strokeSignature = `stroke:${points
+        .slice(0, MAX_SIGNATURE_POINTS)
+        .map((pt) => `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
+        .join(';')}`;
 
       await submitDigitalSignature({
         token,
-        signatureData: svgSignature,
-        signerName: signerName.trim(),
+        signatureData: strokeSignature,
+        signerName: signerName.trim().slice(0, 120),
         termsAccepted: true,
         termsVersion: '2026.1',
       });
@@ -244,10 +253,10 @@ export function RemissionNoteScreen({ token, onBack, onOpenChat }: RemissionNote
             <Text
               style={[
                 styles.finVal,
-                { color: order.balanceDue > 0 ? '#fbbf24' : '#34d399', fontWeight: 'bold' },
+                { color: (order.balanceDue ?? 0) > 0 ? '#fbbf24' : '#34d399', fontWeight: 'bold' },
               ]}
             >
-              ${order.balanceDue.toFixed(2)}
+              ${(order.balanceDue ?? 0).toFixed(2)}
             </Text>
           </View>
         </View>
@@ -265,6 +274,7 @@ export function RemissionNoteScreen({ token, onBack, onOpenChat }: RemissionNote
               style={styles.textInput}
               value={signerName}
               onChangeText={setSignerName}
+              maxLength={120}
               placeholder="Nombre y Apellidos"
               placeholderTextColor="#64748b"
             />
