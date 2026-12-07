@@ -30,10 +30,17 @@ service firebase.storage {
       );
     }
 
+    // Plan storage quota: the server sets storageBlocked on every branch when the tenant reaches
+    // storageMB (functions/src/plans/counters.ts). Reuses the business document already read above.
+    function hasStorageQuota(businessId) {
+      return !firestore.exists(/databases/(default)/documents/businesses/$(businessId)) ||
+        firestore.get(/databases/(default)/documents/businesses/$(businessId)).data.get('storageBlocked', false) != true;
+    }
+
     // Public business branding assets (logos, banners) — public read, member-only safe image write
     match /businesses/{businessId}/assets/{allPaths=**} {
       allow read: if true;
-      allow create, update: if isBusinessMember(businessId) &&
+      allow create, update: if isBusinessMember(businessId) && hasStorageQuota(businessId) &&
         request.resource.size < 10 * 1024 * 1024 &&
         isSafeImage();
       allow delete: if isBusinessMember(businessId);
@@ -42,7 +49,7 @@ service firebase.storage {
     // Public product catalog images — public read, member-only safe image write
     match /businesses/{businessId}/products/{allPaths=**} {
       allow read: if true;
-      allow create, update: if isBusinessMember(businessId) &&
+      allow create, update: if isBusinessMember(businessId) && hasStorageQuota(businessId) &&
         request.resource.size < 10 * 1024 * 1024 &&
         isSafeImage();
       allow delete: if isBusinessMember(businessId);
@@ -51,7 +58,7 @@ service firebase.storage {
     // Public service catalog images — public read, member-only safe image/PDF write
     match /businesses/{businessId}/services/{allPaths=**} {
       allow read: if true;
-      allow create, update: if isBusinessMember(businessId) &&
+      allow create, update: if isBusinessMember(businessId) && hasStorageQuota(businessId) &&
         request.resource.size < 15 * 1024 * 1024 &&
         isSafeDocument();
       allow delete: if isBusinessMember(businessId);
@@ -60,7 +67,7 @@ service firebase.storage {
     // Private receipts, remission PDFs, and order attachments — strictly member-only
     match /businesses/{businessId}/receipts/{allPaths=**} {
       allow read: if isBusinessMember(businessId);
-      allow create, update: if isBusinessMember(businessId) &&
+      allow create, update: if isBusinessMember(businessId) && hasStorageQuota(businessId) &&
         request.resource.size < 15 * 1024 * 1024 &&
         isSafeDocument();
       allow delete: if isBusinessMember(businessId);
@@ -68,7 +75,7 @@ service firebase.storage {
 
     match /businesses/{businessId}/serviceOrders/{allPaths=**} {
       allow read: if isBusinessMember(businessId);
-      allow create, update: if isBusinessMember(businessId) &&
+      allow create, update: if isBusinessMember(businessId) && hasStorageQuota(businessId) &&
         request.resource.size < 15 * 1024 * 1024 &&
         isSafeDocument();
       allow delete: if isBusinessMember(businessId);
@@ -77,7 +84,7 @@ service firebase.storage {
     // General isolated business documents — strictly member-only
     match /businesses/{businessId}/{allPaths=**} {
       allow read: if isBusinessMember(businessId);
-      allow create, update: if isBusinessMember(businessId) &&
+      allow create, update: if isBusinessMember(businessId) && hasStorageQuota(businessId) &&
         request.resource.size < 15 * 1024 * 1024 &&
         isSafeDocument();
       allow delete: if isBusinessMember(businessId);

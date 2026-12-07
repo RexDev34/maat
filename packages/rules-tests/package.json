@@ -1,0 +1,16 @@
+{
+  "name": "@maat/rules-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pruebas de reglas de Firestore y Storage contra el emulador (planes y limites).",
+  "scripts": {
+    "test:emulator": "vitest run",
+    "test": "cd ../.. && firebase emulators:exec --only firestore,storage --project demo-maat \"pnpm --filter @maat/rules-tests test:emulator\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^11.10.0",
+    "vitest": "^5.1.1",
+    "@maat/plans": "workspace:*"
+  }
+}

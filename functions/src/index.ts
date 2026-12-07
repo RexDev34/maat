@@ -60,6 +60,27 @@ export {
 } from "./marketplace/publicSync";
 
 // ============================================================================
+// 5b. Planes, limites y suscripciones (docs/planes/especificacion-planes.md)
+// ============================================================================
+export { onBusinessPlanWritten } from "./plans/propagation";
+export {
+  plansOnProductCreated,
+  plansOnProductDeleted,
+  plansOnServiceCreated,
+  plansOnServiceDeleted,
+  plansOnCustomerCreated,
+  plansOnCustomerDeleted,
+  plansOnServiceOrderCreated,
+  plansOnCashShiftWritten,
+  plansOnMemberWritten,
+  plansOnBusinessCreated,
+  plansOnBusinessDeleted,
+  plansOnStorageFinalized,
+  plansOnStorageDeleted,
+} from "./plans/counters";
+export { plansDailyMaintenance } from "./plans/maintenance";
+
+// ============================================================================
 // 6. Grouped Cross-Platform & Mobile Callables (Firebase v2 group-fn naming)
 //    Deploys cleanly as: chat-startConversation, serviceOrders-getPublicTracking, etc.
 // ============================================================================

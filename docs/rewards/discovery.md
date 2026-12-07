@@ -13,7 +13,7 @@ y se corrige el skill.
 | Movil | `apps/mobile` | Expo 57, React Native 0.86 (esqueleto: habla con la API web por HTTPS) |
 | Cloud Functions | `functions/` | Node 22, firebase-functions 4.6 (v2 API), firebase-admin 12, stripe 22 |
 | Reglas | `firestore/firestore.rules`, `firestore/firestore.indexes.json`, `storage.rules` | |
-| Pruebas de reglas (emulador) | `firestore/tests/` | @firebase/rules-unit-testing 5 |
+| Pruebas de reglas (emulador) | `packages/rules-tests` (`pnpm --filter @maat/rules-tests test`, requiere JDK 21+) | @firebase/rules-unit-testing 5 |
 | Paquetes compartidos | `packages/types`, `packages/core`, `packages/firebase`, `packages/ui-tokens`, `packages/plans`, `packages/rewards-core`, `packages/theme` | TypeScript 5.9, vitest 5 |
 
 `~/Dev/Maat-Mobile` (Flutter) es otra app y **no** forma parte de este repo ni de estas tareas.

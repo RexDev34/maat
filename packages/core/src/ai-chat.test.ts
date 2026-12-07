@@ -572,10 +572,10 @@ describe('MAAT AI Chat, Human Intervention, Copilot & Security Domain Logic', ()
   });
 
   describe('7. Natural Conversation Intent, Assistant Naming & Abuse Moderation', () => {
-    it('formats assistant display name using business name + Assistant', () => {
-      expect(formatAssistantDisplayName('Maat Services')).toBe('Maat Services Assistant');
-      expect(formatAssistantDisplayName('Maat Services Assistant')).toBe('Maat Services Assistant');
-      expect(formatAssistantDisplayName('  ')).toBe('Business Assistant');
+    it('formats assistant display name in es-MX as "Asistente" + business name', () => {
+      expect(formatAssistantDisplayName('Maat Services')).toBe('Asistente Maat Services');
+      expect(formatAssistantDisplayName('Asistente Maat Services')).toBe('Asistente Maat Services');
+      expect(formatAssistantDisplayName('  ')).toBe('Asistente MAAT');
     });
 
     it('classifies greetings and small talk without triggering catalog search', () => {

@@ -2,7 +2,10 @@ import { onCall } from "firebase-functions/v2/https";
 import { CALLABLE_OPTIONS } from "../shared/constants";
 import { db, FieldValue } from "../shared/firestore";
 import { verifyAuthenticated } from "../security/authorization";
-import { invalidArgumentError, notFoundError, failedPreconditionError } from "../shared/errors";
+import { invalidArgumentError, notFoundError, failedPreconditionError, resourceExhaustedError } from "../shared/errors";
+import { evaluateLimit, limitReachedMessage } from "../shared/plans";
+import { currentUsage } from "../plans/usage";
+import { limitsOf, loadTenant, planIdOf, usageRef } from "../plans/tenant";
 
 export interface AcceptInviteRequest {
   code: string;
@@ -79,6 +82,25 @@ export const acceptInvite = onCall(
     const isAlreadyMember = currentMemberships.some((m: any) => m.businessId === businessId);
     if (isAlreadyMember) {
       failedPreconditionError("Ya eres colaborador registrado en este espacio de trabajo.");
+    }
+
+    // Limite de usuarios del plan y roles permitidos (Starter: solo cajero; Pro+: roles personalizados)
+    const { tenantId, data: tenant } = await loadTenant(businessId);
+    const limits = limitsOf(tenant);
+    if (!limits.customRoles && String(role).toUpperCase() !== "CASHIER") {
+      failedPreconditionError("Tu plan solo permite agregar colaboradores con rol de cajero. Los roles personalizados están disponibles desde Pro.", {
+        code: "PLAN_FEATURE_LOCKED",
+        feature: "roles.custom",
+      });
+    }
+    const usageSnap = await usageRef(tenantId).get();
+    const { counters } = currentUsage(usageSnap.data() ?? {}, tenant, new Date());
+    if (!evaluateLimit(limits.users, Math.max(1, counters.users)).allowed) {
+      resourceExhaustedError(limitReachedMessage("users", planIdOf(tenant), limits.users), {
+        code: "PLAN_LIMIT_REACHED",
+        limitKey: "users",
+        limit: limits.users,
+      });
     }
 
     const now = new Date();

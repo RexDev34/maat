@@ -26,8 +26,15 @@ rules_version = '2';
 // - sponsored_campaigns/{campaignId}: Sponsored home banner campaigns.
 //
 // Multi-tenant Core: businesses/{bid}
-//   Protected server-managed/ownership fields (plan, subscriptionStatus, stripeCustomerId, stripeSubscriptionId,
-//   ratingAverage, ratingCount, reviewCount, ownerId) cannot be self-upgraded or tampered with by clients.
+//   Protected server-managed/ownership fields (plan, planId, subscriptionStatus, effectiveLimits, limitOverrides,
+//   addOns, trial/period/grace dates, Stripe ids, tenantId, overLimit, storageBlocked, ratings, ownerId)
+//   cannot be self-upgraded or tampered with by clients. Businesses (and branches) are created server-side only.
+// - usage/current: plan usage counters (server-only writes; members read). Lives on the tenant (main branch).
+//
+// Plans & limits (docs/planes/especificacion-planes.md):
+//   - A limit blocks ONLY the creation of the record that exceeds it (product/service, customer, member,
+//     service order, open cash shift). Sales and payments NEVER check limits.
+//   - Records marked overLimit (after a downgrade) are read-only; product stock can still change by sales.
 // - metadata/{docId}: Sequential folio counters (monotonic lastFolio).
 // - products/{productId}: Private/internal inventory products with cost/supplier/margin (member-only read; staff writable).
 // - services/{serviceId}: Business services (isPublic readable; member writable).
@@ -75,12 +82,14 @@ service cloud.firestore {
 
     function isValidUserCreate(data) {
       return (!('isSuperAdmin' in data) || data.isSuperAdmin == false) &&
-        !isSuperAdminRoleValue(data);
+        !isSuperAdminRoleValue(data) &&
+        !data.keys().hasAny(['trialUsed', 'trial']);
     }
 
     function isValidUserUpdate(newData, oldData) {
       return (!('isSuperAdmin' in newData) || newData.isSuperAdmin == oldData.get('isSuperAdmin', false)) &&
-        (!isSuperAdminRoleValue(newData) || isSuperAdminRoleValue(oldData));
+        (!isSuperAdminRoleValue(newData) || isSuperAdminRoleValue(oldData)) &&
+        !newData.diff(oldData).affectedKeys().hasAny(['trialUsed', 'trial']);
     }
 
     function isValidOptionalString(data, field, maxLen) {
@@ -192,30 +201,101 @@ service cloud.firestore {
         isValidOptionalString(data, 'photoURL', 2048);
     }
 
-    function isValidBusinessCreate(data) {
-      return data.ownerId == request.auth.uid &&
-        (!('plan' in data) || data.plan == 'FREE') &&
-        (!('subscriptionStatus' in data) || data.subscriptionStatus in ['active', 'trialing', 'free']) &&
-        !data.keys().hasAny([
-          'stripeCustomerId',
-          'stripeSubscriptionId',
-          'ratingAverage',
-          'ratingCount',
-          'reviewCount'
-        ]);
+    function serverPlanFields() {
+      return [
+        'plan', 'planId', 'subscriptionStatus', 'trialEndsAt', 'trialEndedAt', 'trialNoticesSent',
+        'currentPeriodStart', 'currentPeriodEnd', 'graceEndsAt', 'paymentFailedAt',
+        'stripeCustomerId', 'stripeSubscriptionId', 'addOns', 'effectiveLimits', 'limitOverrides',
+        'tenantId', 'isMainBranch', 'overLimit', 'overLimitReason', 'overLimitAt', 'storageBlocked',
+        'needsOverLimitReconcile', 'cancelAtPeriodEnd', 'pendingPlanId'
+      ];
     }
 
     function isValidBusinessUpdate(newData, oldData) {
-      return !newData.diff(oldData).affectedKeys().hasAny([
-        'ownerId',
-        'plan',
-        'subscriptionStatus',
-        'stripeCustomerId',
-        'stripeSubscriptionId',
-        'ratingAverage',
-        'ratingCount',
-        'reviewCount'
-      ]);
+      return !newData.diff(oldData).affectedKeys().hasAny(
+        serverPlanFields().concat(['ownerId', 'ratingAverage', 'ratingCount', 'reviewCount'])
+      );
+    }
+
+    // ---------------------------------------------------------------
+    // Plans & limits helpers
+    // ---------------------------------------------------------------
+    function bizPath(bid) {
+      return /databases/$(database)/documents/businesses/$(bid);
+    }
+
+    function bizData(bid) {
+      return get(bizPath(bid)).data;
+    }
+
+    function tenantIdOf(bid) {
+      return bizData(bid).get('tenantId', bid);
+    }
+
+    function usagePath(bid) {
+      return /databases/$(database)/documents/businesses/$(tenantIdOf(bid))/usage/current;
+    }
+
+    // -1 = unlimited. Businesses not yet migrated (no effectiveLimits) are not blocked; the migration
+    // script and the onBusinessPlanWritten trigger always set effectiveLimits.
+    function limitOf(bid, key) {
+      return bizData(bid).get('effectiveLimits', {}).get(key, -1);
+    }
+
+    function usedOf(bid, counter) {
+      return exists(usagePath(bid)) ? get(usagePath(bid)).data.get(counter, 0) : 0;
+    }
+
+    function withinLimit(bid, limitKey, counter) {
+      let limit = limitOf(bid, limitKey);
+      return limit == -1 || usedOf(bid, counter) < limit;
+    }
+
+    // Monthly counters (service orders): a finished period counts as 0 even if the reset job is late.
+    function usedInPeriod(bid, counter) {
+      return !exists(usagePath(bid)) ? 0 :
+        (get(usagePath(bid)).data.get('periodEnd', null) != null &&
+          request.time >= get(usagePath(bid)).data.periodEnd) ? 0 :
+        get(usagePath(bid)).data.get(counter, 0);
+    }
+
+    function withinMonthlyLimit(bid, limitKey, counter) {
+      let limit = limitOf(bid, limitKey);
+      return limit == -1 || usedInPeriod(bid, counter) < limit;
+    }
+
+    function canUseFeatureFlag(bid, flag) {
+      return bizData(bid).get('effectiveLimits', {}).get(flag, true) == true;
+    }
+
+    function overLimitKeys() {
+      return ['overLimit', 'overLimitReason', 'overLimitAt'];
+    }
+
+    function noOverLimitOnCreate(data) {
+      return !data.keys().hasAny(overLimitKeys());
+    }
+
+    function noOverLimitChange() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(overLimitKeys());
+    }
+
+    function isOverLimit() {
+      return resource.data.get('overLimit', false) == true;
+    }
+
+    function validPhotos(bid, data) {
+      let limit = limitOf(bid, 'photosPerItem');
+      return limit == -1 || !('imageUrls' in data) || !(data.imageUrls is list) || data.imageUrls.size() <= limit;
+    }
+
+    // Only stock moves allowed by a sale (POS), never blocked by plan.
+    function isStockOnlyUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'updatedAt']);
+    }
+
+    function memberRoleAllowed(bid, role) {
+      return canUseFeatureFlag(bid, 'customRoles') || role.upper() in ['OWNER', 'CASHIER'];
     }
 
     function isValidInviteCreate(data) {
@@ -264,7 +344,9 @@ service cloud.firestore {
             get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid)
           ? 'OWNER'
           : (hasActiveTopLevelMembership(bid)
-            ? get(topLevelMemberPath(bid, request.auth.uid)).data.get('role', '')
+            ? (get(topLevelMemberPath(bid, request.auth.uid)).data.get('overLimit', false) == true
+              ? 'READONLY'
+              : get(topLevelMemberPath(bid, request.auth.uid)).data.get('role', ''))
             : ''))
         : '';
       return role is string ? role.upper() : '';
@@ -279,7 +361,7 @@ service cloud.firestore {
 
     function isMember(bid) {
       return isAuthenticated() && (
-        getTenantClaimRole(bid) in ['OWNER', 'ADMIN', 'MANAGER', 'CASHIER', 'STAFF'] ||
+        getTenantClaimRole(bid) in ['OWNER', 'ADMIN', 'MANAGER', 'CASHIER', 'STAFF', 'READONLY'] ||
         (exists(/databases/$(database)/documents/businesses/$(bid)) &&
          get(/databases/$(database)/documents/businesses/$(bid)).data.ownerId == request.auth.uid) ||
         hasActiveTopLevelMembership(bid)
@@ -355,16 +437,26 @@ service cloud.firestore {
       );
       allow create: if isAuthenticated() &&
         isValidBusinessMember(memberDocId, request.resource.data) &&
+        noOverLimitOnCreate(request.resource.data) &&
         isAdminOrOwner(request.resource.data.businessId) &&
         (request.resource.data.role.upper() != 'OWNER' ||
-          isBusinessOwner(request.resource.data.businessId));
+          isBusinessOwner(request.resource.data.businessId)) &&
+        (request.resource.data.role.upper() == 'OWNER' ||
+          request.resource.data.status != 'active' ||
+          (withinLimit(request.resource.data.businessId, 'users', 'users') &&
+           memberRoleAllowed(request.resource.data.businessId, request.resource.data.role)));
       allow update: if isAuthenticated() &&
         resource.data.businessId is string &&
         resource.data.userId is string &&
         request.resource.data.businessId == resource.data.businessId &&
         request.resource.data.userId == resource.data.userId &&
         isValidBusinessMember(memberDocId, request.resource.data) &&
+        noOverLimitChange() &&
         isAdminOrOwner(resource.data.businessId) &&
+        (request.resource.data.role == resource.data.role ||
+          memberRoleAllowed(resource.data.businessId, request.resource.data.role)) &&
+        (resource.data.status == 'active' || request.resource.data.status != 'active' ||
+          withinLimit(resource.data.businessId, 'users', 'users')) &&
         ((!(resource.data.role is string && resource.data.role.upper() == 'OWNER') &&
           request.resource.data.role.upper() != 'OWNER') ||
           isBusinessOwner(resource.data.businessId));
@@ -405,7 +497,8 @@ service cloud.firestore {
         isAdminOrOwner(resource.data.businessId);
       allow create: if isAuthenticated() &&
         isValidInviteCreate(request.resource.data) &&
-        isAdminOrOwner(request.resource.data.businessId);
+        isAdminOrOwner(request.resource.data.businessId) &&
+        memberRoleAllowed(request.resource.data.businessId, request.resource.data.role);
       allow update: if false; // Invitation redemption handled securely by server/Cloud Functions
       allow delete: if isAuthenticated() &&
         resource.data.businessId is string &&
@@ -463,11 +556,20 @@ service cloud.firestore {
 
     // Business Data (Multi-tenant core)
     match /businesses/{bid} {
-      allow create: if isAuthenticated() && isValidBusinessCreate(request.resource.data);
+      // Businesses and branches are created by the server (/api/onboarding, /api/branches) so the
+      // branch limit and plan fields are always enforced.
+      allow create: if false;
       allow read: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isMember(bid));
       allow update: if isAuthenticated() &&
         (resource.data.ownerId == request.auth.uid || isBusinessOwner(bid)) &&
+        !isOverLimit() &&
         isValidBusinessUpdate(request.resource.data, resource.data);
+
+      // Plan usage counters (server-only)
+      match /usage/{usageId} {
+        allow read: if isMember(bid);
+        allow write: if false;
+      }
       allow delete: if isAuthenticated() && (resource.data.ownerId == request.auth.uid || isBusinessOwner(bid));
 
       // Metadata subcollection (folios)
@@ -485,7 +587,14 @@ service cloud.firestore {
       // Products Subcollection (internal inventory with cost/supplier/margin; public catalog is served from publicCatalog/{bid}/items)
       match /products/{productId} {
         allow read: if isMember(bid);
-        allow write: if isStaff(bid);
+        allow create: if isStaff(bid) &&
+          noOverLimitOnCreate(request.resource.data) &&
+          withinLimit(bid, 'catalogItems', 'catalogItems') &&
+          validPhotos(bid, request.resource.data);
+        // Stock changes from a POS sale are never limited (any member, even over-limit records).
+        allow update: if (isMember(bid) && isStockOnlyUpdate()) ||
+          (isStaff(bid) && !isOverLimit() && noOverLimitChange() && validPhotos(bid, request.resource.data));
+        allow delete: if isStaff(bid);
       }
 
       // Sales Subcollection
@@ -497,7 +606,13 @@ service cloud.firestore {
       // Services Subcollection
       match /services/{serviceId} {
         allow read: if isMember(bid) || (resource.data.isPublic == true);
-        allow write: if isMember(bid);
+        allow create: if isStaff(bid) &&
+          noOverLimitOnCreate(request.resource.data) &&
+          withinLimit(bid, 'catalogItems', 'catalogItems') &&
+          validPhotos(bid, request.resource.data);
+        allow update: if isStaff(bid) && !isOverLimit() && noOverLimitChange() &&
+          validPhotos(bid, request.resource.data);
+        allow delete: if isStaff(bid);
       }
 
       // Promotions Subcollection
@@ -530,7 +645,15 @@ service cloud.firestore {
       // Customers Subcollection
       match /customers/{customerId} {
         allow read: if isMember(bid);
-        allow write: if isMember(bid);
+        allow create: if isMember(bid) &&
+          noOverLimitOnCreate(request.resource.data) &&
+          withinLimit(bid, 'crmContacts', 'crmContacts');
+        // Over-limit customers stay read-only except credit/payment bookkeeping (never limited).
+        allow update: if isMember(bid) && noOverLimitChange() &&
+          (!isOverLimit() || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'balance', 'creditBalance', 'totalSpent', 'purchaseCount', 'lastPurchaseAt', 'updatedAt'
+          ]));
+        allow delete: if isMember(bid);
       }
 
       // Service Orders Subcollection
@@ -538,7 +661,8 @@ service cloud.firestore {
         allow read: if isMember(bid);
         allow create: if isMember(bid) &&
           request.resource.data.businessId == bid &&
-          (!('linkedUserId' in request.resource.data) || request.resource.data.linkedUserId == null);
+          (!('linkedUserId' in request.resource.data) || request.resource.data.linkedUserId == null) &&
+          withinMonthlyLimit(bid, 'serviceOrdersPerMonth', 'serviceOrders');
         allow update: if isMember(bid) &&
           request.resource.data.businessId == bid &&
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['linkedUserId']);
@@ -574,9 +698,17 @@ service cloud.firestore {
       }
 
       // Cash Shifts Subcollection
+      // Opening a register (status OPEN) counts against activeDevices; selling and closing never do.
       match /cashShifts/{shiftId} {
         allow read: if isMember(bid);
-        allow write: if isMember(bid);
+        allow create: if isMember(bid) &&
+          (request.resource.data.get('status', '') != 'OPEN' ||
+            withinLimit(bid, 'activeDevices', 'activeDevices'));
+        allow update: if isMember(bid) &&
+          (resource.data.get('status', '') == 'OPEN' ||
+            request.resource.data.get('status', '') != 'OPEN' ||
+            withinLimit(bid, 'activeDevices', 'activeDevices'));
+        allow delete: if isMember(bid);
       }
 
       // Notifications Subcollection
