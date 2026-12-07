@@ -119,6 +119,10 @@ el navegador y las reglas nuevas lo bloquean). Cada paso se hace desde la raiz d
 7. Comprobar: registro de una cuenta nueva, "Mi plan", un pago de prueba, una venta desde la app Flutter y los
    logs de `onBusinessPlanWritten` (no debe repetirse en bucle).
 
+**Estado (2026-12-07):** pasos 1 (indices) y 2 (funciones: 38 actualizadas, 15 nuevas, ninguna eliminada)
+publicados desde la rama `feature/planes-entitlements`. Siguen: ensayo de migracion, migracion, webhook, web y reglas.
+Para quitar las funciones nuevas: `firebase functions:delete <nombre>`; para volver a las anteriores, desplegar desde `main`.
+
 **Marcha atras:** las reglas anteriores son las de `main` (identicas a las que hoy estan en produccion); la web se
 revierte desde App Hosting (rollout anterior). La migracion solo agrega campos: no borra ni cambia datos existentes.
 
