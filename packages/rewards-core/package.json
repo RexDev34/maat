@@ -1,0 +1,23 @@
+{
+  "name": "@maat/rewards-core",
+  "version": "1.0.0",
+  "description": "Logica pura del modulo de Recompensas de MAAT: esquemas Zod, evaluador de logros, metricas, ranking y entitlements.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@maat/plans": "workspace:*",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@vitest/coverage-v8": "^5.1.1",
+    "typescript": "^5.0.0",
+    "vitest": "^5.1.1"
+  }
+}

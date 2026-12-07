@@ -1,0 +1,18 @@
+{
+  "name": "@maat/theme",
+  "version": "1.0.0",
+  "description": "Paletas curadas de MAAT derivadas del icono #1ABE91 (OKLCH), validacion WCAG AA y adaptadores web/nativo.",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "generate": "pnpm run build && node scripts/generate-palettes.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "vitest": "^5.1.1"
+  }
+}
