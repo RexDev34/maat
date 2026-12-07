@@ -1,11 +1,12 @@
 {
     "schema_version": 2,
-    "commit": "bcb4b985f771ddac0ad0fe85e2bf1766084ae191",
-    "indexed_at": "2026-12-06T00:47:11Z",
+    "commit": "f234c3df3bff03924a11b45142d8e03b01bebf1b",
+    "indexed_at": "2026-12-07T01:01:44Z",
     "project": "Users-victorcabrera-Desktop-Maat-Platform",
     "nodes": 2555,
     "edges": 7313,
     "original_size": 12976128,
-    "compressed_size": 2493370,
-    "compression_level": 3
+    "compressed_size": 2495199,
+    "compression_level": 3,
+    "reconcile_basis": "git-clean-head"
 }
