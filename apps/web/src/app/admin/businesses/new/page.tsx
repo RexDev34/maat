@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { createBranch } from '@/lib/subscriptions';
+import { usePlan } from '@/context/PlanContext';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { PhoneInput } from '@/components/ui/PhoneInput';
 import { useTranslation } from '@/context/LanguageContext';
@@ -22,6 +23,8 @@ export default function NewBusinessPage() {
   const { t, language } = useTranslation();
   const { showAlert } = useAlertModal();
   const isEn = language === 'en';
+  const { view } = usePlan();
+  const branchLimit = view?.check('branches') ?? null;
 
   const [businessName, setBusinessName] = useState('');
   const [nicheId, setNicheId] = useState('celulares');
@@ -87,6 +90,18 @@ export default function NewBusinessPage() {
       setSubmitting(false);
     }
   };
+
+  if (branchLimit && !branchLimit.allowed) {
+    return (
+      <div className="max-w-xl mx-auto mt-10 rounded-2xl border border-border bg-card p-6 flex flex-col gap-3">
+        <h1 className="text-xl font-bold">{isEn ? 'Establishment limit reached' : 'Llegaste al límite de establecimientos'}</h1>
+        <p className="text-sm text-text-secondary">{branchLimit.message}</p>
+        <Link href="/admin/plan" className="self-start rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground">
+          {isEn ? 'Upgrade plan' : 'Mejorar plan'}
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-3xl mx-auto space-y-6 pb-12 animate-in fade-in duration-300">

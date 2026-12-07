@@ -33,13 +33,16 @@ Especificacion: `especificacion-planes.md`. Decisiones y contradicciones resuelt
 `STRIPE_PRICE_ADDON_USER`, `STRIPE_PRICE_ADDON_BRANCH`, `STRIPE_PRICE_ADDON_AI200`, `STRIPE_PRICE_ADDON_STORAGE10GB`,
 `STRIPE_TAX_RATE_IVA`, `STRIPE_PORTAL_CONFIGURATION_ID`, `STRIPE_PRICE_LEGACY_MAP` (opcional, suscripciones viejas).
 Eliminadas: `NEXT_PUBLIC_STRIPE_{STARTER,PRO,ENTERPRISE}_PRICE_ID`. Plantilla: `apps/web/.env.example`.
-En App Hosting son secretos (`apps/web/apphosting.yaml`); crearlos antes de desplegar:
+Los `price_id`, IVA y portal van como valores en `apps/web/apphosting.yaml` (no son secretos; hoy apuntan al
+sandbox). `STRIPE_SECRET_KEY` y `STRIPE_WEBHOOK_SECRET` son secretos de App Hosting; crear el segundo antes de desplegar:
 
 ```bash
 firebase apphosting:secrets:set STRIPE_WEBHOOK_SECRET
 ```
 
 ## Configurar Stripe en modo prueba
+
+Ya ejecutado en el sandbox "Entorno de prueba de Maat Platform" el 2026-12-07 (IDs en `.env.local` y `apphosting.yaml`).
 
 1. Crear productos, precios, IVA y portal (idempotente; no toca precios existentes):
 

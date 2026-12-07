@@ -45,5 +45,13 @@ choque entre esa especificacion, los skills `maat-rewards-*` y el codigo existen
 - **Avisos persistentes**: los limites de una sola unidad (el dueno, la sucursal principal, una caja en Free) no
   generan banner fijo; se avisa al intentar crear.
 - **Historial de reportes**: el generador de reportes recorta el rango a `reportHistoryDays` y lo avisa.
-- **Precios heredados** (sandbox: Starter $199, Pro $549, Enterprise $1,199) no coinciden con la especificacion.
-  Las suscripciones existentes se reconocen con `STRIPE_PRICE_LEGACY_MAP`; las nuevas usan los precios del script.
+- **Precios en Stripe (sandbox, 2026-12-07)**: creados con `scripts/setup-stripe-plans.mjs` segun la especificacion
+  (Starter $149 / $1,428 anual, Pro $349 / $3,348 anual, Enterprise desde $899, add-ons $39/$149/$49/$39; MXN + IVA 16%).
+  Los anteriores de MAAT ($199/$549/$1,199) quedaron archivados (Stripe no permite borrar precios ni productos con
+  precios); no habia suscripciones de MAAT sobre ellos. Los productos de Personal Coach no se tocaron.
+- **Precios en la web**: landing y Mi plan leen `GET /api/billing/prices` (Stripe); los textos de cada plan salen de
+  `planHighlights` (tabla de limites). No hay montos escritos a mano en la UI ni en `locales`.
+- **Establecimientos**: el limite `branches` es el numero de negocios/establecimientos (principal + sucursales) que
+  puede tener una cuenta: Free 1, Starter 1, Pro 3, Enterprise 10 (+1 por add-on de sucursal en Pro/Enterprise).
+  Se valida en onboarding (una cuenta = un negocio principal), en `POST /api/branches` (cuenta real de
+  establecimientos), en reglas (el cliente no crea negocios) y al bajar de plan (los excedentes quedan en solo lectura).

@@ -18,11 +18,11 @@ import {
   type PlanId,
 } from '@maat/plans';
 import { useAuth } from '@/components/auth/AuthProvider';
+import { formatPrice, usePublicPrices, type PriceView } from '@/lib/pricing';
 import { usePlan } from '@/context/PlanContext';
 import { UsageMeter } from '@/components/plan/UsageMeter';
 import {
   changeSubscription,
-  getPrices,
   openBillingPortal,
   startCheckout,
   startProTrial,
@@ -33,21 +33,11 @@ import {
  * Logica completa y funcional; el diseno visual final lo hace Agy sobre esta pantalla.
  */
 
-interface PriceView { amount: number | null; currency: string }
-interface PricesResponse {
-  plans: Record<string, { monthly?: PriceView | null; annual?: PriceView | null }>;
-  addOns: Record<string, PriceView | null>;
-}
-
-const money = (p?: PriceView | null, perMonthOfYear = false) => {
-  if (!p || p.amount == null) return null;
-  const amount = perMonthOfYear ? p.amount / 12 : p.amount;
-  return new Intl.NumberFormat('es-MX', { style: 'currency', currency: p.currency.toUpperCase(), maximumFractionDigits: 0 }).format(amount / 100);
-};
+const money = (p?: PriceView | null, perMonthOfYear = false) => formatPrice(p, perMonthOfYear);
 
 const LIMIT_ROWS: Array<{ key: keyof typeof PLAN_ENTITLEMENTS.free; label: string }> = [
   { key: 'users', label: 'Usuarios' },
-  { key: 'branches', label: 'Sucursales' },
+  { key: 'branches', label: 'Establecimientos (negocios o sucursales)' },
   { key: 'activeDevices', label: 'Cajas abiertas a la vez' },
   { key: 'catalogItems', label: 'Productos y servicios' },
   { key: 'photosPerItem', label: 'Fotos por producto' },
@@ -74,18 +64,12 @@ function MyPlanPage() {
   const { status, view, loading, error, refresh } = usePlan();
   const params = useSearchParams();
   const [intervalChoice, setBillingInterval] = useState<BillingInterval | null>(null);
-  const [prices, setPrices] = useState<PricesResponse | null>(null);
+  const { prices } = usePublicPrices();
   const [busy, setBusy] = useState<string | null>(null);
   const [actionMessage, setMessage] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [draft, setAddOnDraft] = useState<AddOns | null>(null);
   const interval: BillingInterval = intervalChoice ?? status?.billing.interval ?? 'monthly';
   const addOnDraft: AddOns = draft ?? status?.addOns ?? {};
-
-  useEffect(() => {
-    getPrices()
-      .then((p) => setPrices(p as unknown as PricesResponse))
-      .catch(() => setPrices(null));
-  }, []);
 
   const checkout = params.get('checkout');
   useEffect(() => {
@@ -98,7 +82,9 @@ function MyPlanPage() {
       ? { type: 'ok' as const, text: '¡Listo! Estamos activando tu plan; puede tardar unos segundos.' }
       : checkout === 'cancel'
         ? { type: 'error' as const, text: 'No se completó el pago. Tu plan no cambió.' }
-        : null;
+        : params.get('bienvenida') === '1'
+          ? { type: 'ok' as const, text: '¡Tu negocio está listo! Empiezas en Free; puedes probar Pro 14 días sin tarjeta.' }
+          : null;
   const message = actionMessage ?? checkoutNotice;
 
   const isOwner = status?.billing.isOwner ?? false;
@@ -242,7 +228,13 @@ function MyPlanPage() {
                     <th key={p} className="p-3 text-left">
                       <div className="font-semibold">{PLAN_NAMES[p]}{p === currentPlan && <span className="ml-1 text-xs text-primary">(actual)</span>}</div>
                       <div className="text-xs text-muted-foreground">
-                        {p === 'free' ? '$0' : price ? `${money(price, interval === 'annual')}/mes${interval === 'annual' ? ' (pago anual)' : ''}` : p === 'enterprise' ? 'Cotización' : '—'}
+                        {p === 'free'
+                          ? '$0'
+                          : price
+                            ? `${p === 'enterprise' ? 'Desde ' : ''}${money(price, interval === 'annual')}/mes${interval === 'annual' ? ' (pago anual)' : ''}`
+                            : p === 'enterprise'
+                              ? interval === 'annual' ? 'Anual negociado' : 'Cotización'
+                              : '—'}
                       </div>
                     </th>
                   );
@@ -318,13 +310,15 @@ function MyPlanPage() {
       {isOwner && (
         <section className="rounded-2xl border border-border p-5 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-semibold">Sucursales</h2>
+            <h2 className="font-semibold">Establecimientos</h2>
             <p className="text-sm text-muted-foreground">
-              {view.limitState('branches').unlimited ? `${status.usage.branches} sucursales` : `${status.usage.branches} de ${view.limitState('branches').limit} sucursales`}
+              {view.limitState('branches').unlimited
+                ? `${status.usage.branches} establecimientos (sin límite)`
+                : `${status.usage.branches} de ${view.limitState('branches').limit} establecimientos que permite tu plan`}
             </p>
           </div>
           {view.check('branches').allowed ? (
-            <Link href="/admin/businesses/new" className="rounded-lg border border-border px-4 py-2 text-sm font-semibold">Agregar sucursal</Link>
+            <Link href="/admin/businesses/new" className="rounded-lg border border-border px-4 py-2 text-sm font-semibold">Agregar establecimiento</Link>
           ) : (
             <p className="text-sm text-muted-foreground">{view.check('branches').message}</p>
           )}

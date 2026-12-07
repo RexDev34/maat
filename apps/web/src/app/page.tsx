@@ -1,5 +1,7 @@
 "use client";
 
+import { planHighlights } from '@maat/plans';
+import { planMonthlyPrice, usePublicPrices } from '@/lib/pricing';
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -25,6 +27,7 @@ const staggerContainer = {
 
 export default function LandingPage() {
   const { t } = useTranslation();
+  const { prices } = usePublicPrices();
   const [activeSection, setActiveSection] = useState<LandingSection>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -500,13 +503,12 @@ export default function LandingPage() {
                 <div>
                   <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 min-h-[32px] flex items-center text-text-secondary group-hover:text-primary transition-colors">{t('landing.freeTitle')}</h3>
                   <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6 min-h-[44px] flex items-center">{t('landing.freeDesc')}</p>
-                  <div className="mb-6 lg:mb-8 min-h-[52px] flex items-baseline"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{t('landing.freePrice')}</span><span className="text-text-secondary text-sm ml-1">MXN{t('landing.mo')}</span></div>
+                  <div className="mb-6 lg:mb-8 min-h-[52px] flex items-baseline"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">$0</span><span className="text-text-secondary text-sm ml-1">MXN{t('landing.mo')}</span></div>
                   
                   <ul className="space-y-3.5 mb-8">
-                    <PricingFeature text={t('landing.freeF1')} />
-                    <PricingFeature text={t('landing.freeF2')} />
-                    <PricingFeature text={t('landing.freeF3')} />
-                    <PricingFeature text={t('landing.freeF4')} />
+                    {planHighlights('free').map((line) => (
+                      <PricingFeature key={line} text={line} />
+                    ))}
                   </ul>
                 </div>
                 <Link href="/register?plan=free" className="w-full h-12 flex items-center justify-center text-center rounded-full neon-border bg-background/50 text-sm font-medium hover:bg-primary/10 hover:text-primary transition-all shrink-0">{t('landing.startFreePlan')}</Link>
@@ -523,13 +525,12 @@ export default function LandingPage() {
                 <div>
                   <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 min-h-[32px] flex items-center text-text-secondary group-hover:text-primary transition-colors">{t('landing.starterTitle')}</h3>
                   <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6 min-h-[44px] flex items-center">{t('landing.starterDesc')}</p>
-                  <div className="mb-6 lg:mb-8 min-h-[52px] flex items-baseline"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{t('landing.starterPrice')}</span><span className="text-text-secondary text-sm ml-1">MXN{t('landing.mo')}</span></div>
+                  <div className="mb-6 lg:mb-8 min-h-[52px] flex items-baseline"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{planMonthlyPrice(prices, 'starter') ?? '—'}</span><span className="text-text-secondary text-sm ml-1">{t('landing.perMonthTax')}</span></div>
                   
                   <ul className="space-y-3.5 mb-8">
-                    <PricingFeature text={t('landing.starterF1')} />
-                    <PricingFeature text={t('landing.starterF2')} />
-                    <PricingFeature text={t('landing.starterF3')} />
-                    <PricingFeature text={t('landing.starterF4')} />
+                    {planHighlights('starter').map((line) => (
+                      <PricingFeature key={line} text={line} />
+                    ))}
                   </ul>
                 </div>
                 <Link href="/register?plan=starter" className="w-full h-12 flex items-center justify-center text-center rounded-full neon-border bg-background/50 text-sm font-medium hover:bg-primary/10 hover:text-primary transition-all shrink-0">{t('landing.startTrial')}</Link>
@@ -547,13 +548,12 @@ export default function LandingPage() {
                 <div>
                   <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 min-h-[32px] flex items-center text-primary neon-text">{t('landing.proTitle')}</h3>
                   <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6 min-h-[44px] flex items-center">{t('landing.proDesc')}</p>
-                  <div className="mb-6 lg:mb-8 min-h-[52px] flex items-baseline"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{t('landing.proPrice')}</span><span className="text-text-secondary text-sm ml-1">MXN{t('landing.mo')}</span></div>
+                  <div className="mb-6 lg:mb-8 min-h-[52px] flex items-baseline"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{planMonthlyPrice(prices, 'pro') ?? '—'}</span><span className="text-text-secondary text-sm ml-1">{t('landing.perMonthTax')}</span></div>
                   
                   <ul className="space-y-3.5 mb-8">
-                    <PricingFeature text={t('landing.proF1')} active />
-                    <PricingFeature text={t('landing.proF2')} active />
-                    <PricingFeature text={t('landing.proF3')} active />
-                    <PricingFeature text={t('landing.proF4')} active />
+                    {planHighlights('pro').map((line) => (
+                      <PricingFeature key={line} text={line} active />
+                    ))}
                   </ul>
                 </div>
                 <Link href="/register?plan=pro" className="w-full h-12 flex items-center justify-center text-center rounded-full neon-border bg-primary/15 text-primary text-sm font-semibold hover:bg-primary/25 transition-all shrink-0">{t('landing.goPro')}</Link>
@@ -570,13 +570,12 @@ export default function LandingPage() {
                 <div>
                   <h3 className="text-xl lg:text-2xl font-heading font-semibold mb-2 min-h-[32px] flex items-center text-text-secondary group-hover:text-primary transition-colors">{t('landing.enterpriseTitle')}</h3>
                   <p className="text-text-secondary/60 text-sm mb-4 lg:mb-6 min-h-[44px] flex items-center">{t('landing.enterpriseDesc')}</p>
-                  <div className="mb-6 lg:mb-8 min-h-[52px] flex items-baseline"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{t('landing.enterprisePrice')}</span><span className="text-text-secondary text-sm ml-1">MXN{t('landing.mo')}</span></div>
+                  <div className="mb-6 lg:mb-8 min-h-[52px] flex items-baseline"><span className="text-4xl lg:text-5xl font-bold tracking-tighter text-foreground">{planMonthlyPrice(prices, 'enterprise') ? `${t('landing.from')} ${planMonthlyPrice(prices, 'enterprise')}` : '—'}</span><span className="text-text-secondary text-sm ml-1">{t('landing.perMonthTax')}</span></div>
                   
                   <ul className="space-y-3.5 mb-8">
-                    <PricingFeature text={t('landing.entF1')} />
-                    <PricingFeature text={t('landing.entF2')} />
-                    <PricingFeature text={t('landing.entF3')} />
-                    <PricingFeature text={t('landing.entF4')} />
+                    {planHighlights('enterprise').map((line) => (
+                      <PricingFeature key={line} text={line} />
+                    ))}
                   </ul>
                 </div>
                 <Link href="/register?plan=enterprise" className="w-full h-12 flex items-center justify-center text-center rounded-full neon-border bg-background/50 text-sm font-medium hover:bg-primary/10 hover:text-primary transition-all shrink-0">{t('landing.contactSales')}</Link>

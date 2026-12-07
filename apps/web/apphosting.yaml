@@ -56,46 +56,46 @@ env:
     availability:
       - RUNTIME
   - variable: STRIPE_PRICE_STARTER_MONTHLY
-    secret: STRIPE_PRICE_STARTER_MONTHLY
+    value: "price_1Uk6pv5OwJhTlNBlDMLEpRbH"
     availability:
       - RUNTIME
   - variable: STRIPE_PRICE_STARTER_ANNUAL
-    secret: STRIPE_PRICE_STARTER_ANNUAL
+    value: "price_1Uk6pw5OwJhTlNBlEU39jvAJ"
     availability:
       - RUNTIME
   - variable: STRIPE_PRICE_PRO_MONTHLY
-    secret: STRIPE_PRICE_PRO_MONTHLY
+    value: "price_1Uk6pw5OwJhTlNBln2w8mXpn"
     availability:
       - RUNTIME
   - variable: STRIPE_PRICE_PRO_ANNUAL
-    secret: STRIPE_PRICE_PRO_ANNUAL
+    value: "price_1Uk6px5OwJhTlNBlbcDD2ABH"
     availability:
       - RUNTIME
   - variable: STRIPE_PRICE_ENTERPRISE_MONTHLY
-    secret: STRIPE_PRICE_ENTERPRISE_MONTHLY
+    value: "price_1Uk6px5OwJhTlNBldQyShmNn"
     availability:
       - RUNTIME
   - variable: STRIPE_PRICE_ADDON_USER
-    secret: STRIPE_PRICE_ADDON_USER
+    value: "price_1Uk6px5OwJhTlNBls2prrtIQ"
     availability:
       - RUNTIME
   - variable: STRIPE_PRICE_ADDON_BRANCH
-    secret: STRIPE_PRICE_ADDON_BRANCH
+    value: "price_1Uk6py5OwJhTlNBl5OGqfMJL"
     availability:
       - RUNTIME
   - variable: STRIPE_PRICE_ADDON_AI200
-    secret: STRIPE_PRICE_ADDON_AI200
+    value: "price_1Uk6py5OwJhTlNBlCECAZbNa"
     availability:
       - RUNTIME
   - variable: STRIPE_PRICE_ADDON_STORAGE10GB
-    secret: STRIPE_PRICE_ADDON_STORAGE10GB
+    value: "price_1Uk6pz5OwJhTlNBlvHU3g9yL"
     availability:
       - RUNTIME
   - variable: STRIPE_TAX_RATE_IVA
-    secret: STRIPE_TAX_RATE_IVA
+    value: "txr_1Uk6pz5OwJhTlNBlcZkIly9E"
     availability:
       - RUNTIME
   - variable: STRIPE_PORTAL_CONFIGURATION_ID
-    secret: STRIPE_PORTAL_CONFIGURATION_ID
+    value: "bpc_1Uk6pz5OwJhTlNBl2d5fOAvD"
     availability:
       - RUNTIME

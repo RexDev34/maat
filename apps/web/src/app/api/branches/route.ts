@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { evaluateLimit, limitReachedMessage } from '@maat/plans';
 import { ApiError, handleApi, readJson, requireSafeId, requireUser } from '@/lib/server/http';
-import { assertTenantOwner, db, limitsOf, planIdOf, readUsage } from '@/lib/server/tenant';
+import { assertTenantOwner, db, limitsOf, planIdOf } from '@/lib/server/tenant';
 
 export const runtime = 'nodejs';
 
@@ -17,14 +17,16 @@ export const POST = handleApi(async (req) => {
   const body = await readJson(req);
   const parentId = requireSafeId(body.businessId);
   const { tenantId, tenant } = await assertTenantOwner(user, parentId);
-  if (tenant.ownerId !== user.uid) throw new ApiError(403, 'Solo el dueño puede abrir sucursales.');
+  if (tenant.ownerId !== user.uid) throw new ApiError(403, 'Solo el dueño puede abrir establecimientos.');
 
   const name = str(body.name, 120);
-  if (!name) throw new ApiError(400, 'El nombre de la sucursal es obligatorio.');
+  if (!name) throw new ApiError(400, 'El nombre del establecimiento es obligatorio.');
 
+  // Cuenta real de establecimientos del tenant (principal + sucursales), sin depender del contador.
   const limits = limitsOf(tenant);
-  const usage = await readUsage(tenantId, tenant);
-  if (!evaluateLimit(limits.branches, usage.branches).allowed) {
+  const existing = await db().collection('businesses').where('tenantId', '==', tenantId).count().get();
+  const branchCount = Math.max(1, existing.data().count);
+  if (!evaluateLimit(limits.branches, branchCount).allowed) {
     throw new ApiError(403, limitReachedMessage('branches', planIdOf(tenant), limits.branches), {
       code: 'PLAN_LIMIT_REACHED',
       limitKey: 'branches',

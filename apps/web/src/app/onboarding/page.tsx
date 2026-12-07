@@ -7,7 +7,7 @@ import Image from 'next/image';
 import { updateProfile } from 'firebase/auth';
 import { useAuth, invalidateAuthProfileCache } from '@/components/auth/AuthProvider';
 import { auth, db } from '@/lib/firebase';
-import { doc, setDoc, collection, arrayUnion, updateDoc, getDoc } from 'firebase/firestore';
+import { doc, setDoc, arrayUnion, updateDoc, getDoc } from 'firebase/firestore';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import {
   UserProfileFields,
@@ -191,53 +191,32 @@ export default function OnboardingPage() {
       const now = new Date();
       const cleanBusinessName = businessName.trim();
       const parsedTaxRate = parseFloat(taxRate) || 0;
-      const slugBase = cleanBusinessName
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '');
 
-      // 1. Create the business document with current user as ownerId
-      const businessRef = doc(collection(db, 'businesses'));
-      await setDoc(businessRef, {
-        name: cleanBusinessName,
-        slug: `${slugBase || 'negocio'}-${businessRef.id.slice(0, 5).toLowerCase()}`,
-        industry,
-        country,
-        currency,
-        timeZone,
-        taxRate: parsedTaxRate,
-        settings: {
-          taxRate: parsedTaxRate,
+      // 1-2. El servidor crea el negocio (tenant Free con sus limites) y la membresia de dueno.
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) throw new Error(t('onboarding.errorSession'));
+      const res = await fetch('/api/onboarding', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({
+          businessName: cleanBusinessName,
+          displayName: resolvedDisplayName,
+          industry,
+          country,
           currency,
-        },
-        isPublic: true,
-        ...(profile.phone.trim() ? { phone: profile.phone.trim() } : {}),
-        ...(profile.address.trim() ? { address: profile.address.trim() } : {}),
-        createdAt: now,
-        updatedAt: now,
-        subscriptionStatus: 'active',
-        plan: 'FREE',
-        ownerId: user.uid,
+          timeZone,
+          taxRate: parsedTaxRate,
+          phone: profile.phone.trim(),
+          address: profile.address.trim(),
+        }),
       });
-
-      // 2. Register user as OWNER in canonical businessMembers
-      await setDoc(doc(db, 'businessMembers', `${businessRef.id}_${user.uid}`), {
-        businessId: businessRef.id,
-        userId: user.uid,
-        email: resolvedEmail,
-        displayName: resolvedDisplayName,
-        phone: profile.phone.trim(),
-        address: profile.address.trim() || null,
-        jobTitle: profile.jobTitle.trim() || null,
-        photoURL: finalPhotoUrl || null,
-        role: 'OWNER',
-        status: 'active',
-        joinedAt: now,
-        createdAt: now,
-        updatedAt: now,
-      });
+      const created = await res.json().catch(() => ({}));
+      // Reintento tras un error parcial: la cuenta ya tiene su negocio, se continua con ese.
+      const alreadyExists = res.status === 409 && created.code === 'TENANT_EXISTS' && created.businessId;
+      if ((!res.ok && !alreadyExists) || !created.businessId) {
+        throw new Error(created.error || t('onboarding.errorCreatingBusiness'));
+      }
+      const businessRef = { id: String(created.businessId) };
 
       // 3. Update the global user document
       const userRef = doc(db, 'users', user.uid);
@@ -281,8 +260,8 @@ export default function OnboardingPage() {
       }
 
       invalidateAuthProfileCache(user.uid);
-      // Redirect to the administration dashboard
-      window.location.href = '/admin';
+      // Al terminar el registro se ofrece la prueba de Pro (una por cuenta) en Mi plan.
+      window.location.href = '/admin/plan?bienvenida=1';
     } catch (err: any) {
       console.error('Error in handleFinishSetup:', err);
       const rawMsg = String(err?.message || '');

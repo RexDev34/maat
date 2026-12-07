@@ -137,9 +137,7 @@ export async function startProTrial(businessId: string) {
   return res as { ok: true; trialEndsAt: string; days: number };
 }
 
-export async function getPrices() {
-  return getCachedData('billing_prices', () => authedFetch('/api/billing/prices'), 60 * 60 * 1000);
-}
+// Precios: usa usePublicPrices/fetchPublicPrices de '@/lib/pricing' (publico, leido de Stripe).
 
 export async function createBranch(businessId: string, data: Record<string, unknown>) {
   const res = await authedFetch('/api/branches', { method: 'POST', body: JSON.stringify({ businessId, ...data }) });

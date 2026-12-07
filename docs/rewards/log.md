@@ -6,3 +6,4 @@ fecha | tarea | que se hizo | decisiones | pendientes
 2026-12-06 | RW-02/RW-03 | rewards-core y theme reconstruidos (fuentes borradas); tsconfig de theme corregido | DEFAULT_FREE y minPlan de paletas salen de @maat/plans | -
 2026-12-06 | RW-11/RW-12 | Planes, limites, Stripe y prueba Pro implementados (feature/planes-entitlements) | ver docs/planes/decisiones.md | UI final de planes: Agy
 2026-12-06 | PLANES | Fases 1-5 de planes (feature/planes-entitlements): @maat/plans, reglas, functions, Stripe, UI web/movil, migracion | Claude orquesta funcionalidad; Agy UI/UX | crear precios en Stripe, secretos de App Hosting, migracion en prod, UI final (Agy)
+2026-12-07 | PLANES | Precios nuevos en Stripe sandbox, viejos archivados; web lee precios de Stripe; limite de establecimientos validado en onboarding, /api/branches y reglas; onboarding pasa por servidor | ver docs/planes/decisiones.md | precios live, webhook de produccion
