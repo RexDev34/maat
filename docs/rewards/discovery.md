@@ -67,7 +67,11 @@ Nicho y ciudad: `businesses/{bid}.nicheId` / `industry`, `city`, `country` (esta
 
 - SDK `stripe` 22.3 en web y functions, `apiVersion: '2026-06-24.dahlia'`.
 - Webhook unico: `apps/web/src/app/api/webhooks/stripe/route.ts` (se elimino el alias `api/webhook/stripe`).
-- Checkout `POST /api/billing/checkout`, portal `POST /api/billing/portal`, prueba `POST /api/billing/trial`.
+- Checkout `POST /api/billing/checkout`, cambio de plan/add-ons `POST /api/billing/subscription`, portal
+  `POST /api/billing/portal`, prueba `POST /api/billing/trial`, precios `GET /api/billing/prices`,
+  estado del plan `GET /api/plan`, sucursales `POST /api/branches`.
+- Hallazgo (sandbox, 2026-12-06): no habia webhook endpoint registrado y `STRIPE_WEBHOOK_SECRET` no estaba en
+  `apphosting.yaml`, asi que el webhook anterior no podia funcionar en produccion.
 - `price_id -> planId/addOnId` desde variables de entorno (`STRIPE_PRICE_*`, ver `apps/web/.env.example`).
 
 ## Notificaciones

@@ -1,0 +1,107 @@
+# Planes MAAT - entrega (rama `feature/planes-entitlements`)
+
+Especificacion: `especificacion-planes.md`. Decisiones y contradicciones resueltas: `decisiones.md`.
+
+## Commits por fase
+
+| Commit | Fase |
+| --- | --- |
+| `feat(plans): paquete @maat/plans y reconstruccion de rewards-core y theme` | 1 - modelo y configuracion |
+| `docs(planes): resolver contradicciones entre especificacion, skills y codigo` | skills y docs |
+| `feat(plans): validacion de limites en servidor (reglas + Cloud Functions)` | 2 - servidor |
+| `feat(billing): Stripe unificado, prueba Pro, sucursales y migracion` | 3 - Stripe |
+| `feat(plans-ui): usePlan, barreras, avisos y Mi plan en web y movil` | 4 - interfaz |
+
+## Donde vive cada cosa
+
+| Pieza | Ruta |
+| --- | --- |
+| Tabla de planes, add-ons, `getEffectiveLimits`, funciones por plan, vista `usePlan` | `packages/plans/src` (copia generada en `functions/src/shared/plans`) |
+| Contadores, propagacion a sucursales, overLimit, job diario, migracion | `functions/src/plans/*` |
+| Cuota de IA | `functions/src/security/entitlements.ts` |
+| Reglas | `firestore/firestore.rules`, `storage.rules` |
+| API web | `apps/web/src/app/api/{plan,branches,billing/*,webhooks/stripe}` |
+| Servidor web (auth, tenant, Stripe) | `apps/web/src/lib/server/*` |
+| UI web (contratos para Agy) | `apps/web/src/context/PlanContext.tsx`, `apps/web/src/components/plan/*`, `apps/web/src/app/admin/plan/page.tsx` |
+| UI movil (contratos para Agy) | `apps/mobile/src/plan/*` |
+| Pruebas de emulador | `packages/rules-tests` |
+
+## Variables de entorno nuevas (web / App Hosting)
+
+`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_STARTER_MONTHLY`, `STRIPE_PRICE_STARTER_ANNUAL`, `STRIPE_PRICE_PRO_MONTHLY`,
+`STRIPE_PRICE_PRO_ANNUAL`, `STRIPE_PRICE_ENTERPRISE_MONTHLY`, `STRIPE_PRICE_ENTERPRISE_ANNUAL` (opcional),
+`STRIPE_PRICE_ADDON_USER`, `STRIPE_PRICE_ADDON_BRANCH`, `STRIPE_PRICE_ADDON_AI200`, `STRIPE_PRICE_ADDON_STORAGE10GB`,
+`STRIPE_TAX_RATE_IVA`, `STRIPE_PORTAL_CONFIGURATION_ID`, `STRIPE_PRICE_LEGACY_MAP` (opcional, suscripciones viejas).
+Eliminadas: `NEXT_PUBLIC_STRIPE_{STARTER,PRO,ENTERPRISE}_PRICE_ID`. Plantilla: `apps/web/.env.example`.
+En App Hosting son secretos (`apps/web/apphosting.yaml`); crearlos antes de desplegar:
+
+```bash
+firebase apphosting:secrets:set STRIPE_WEBHOOK_SECRET
+```
+
+## Configurar Stripe en modo prueba
+
+1. Crear productos, precios, IVA y portal (idempotente; no toca precios existentes):
+
+```bash
+cd apps/web && STRIPE_SECRET_KEY=sk_test_... node scripts/setup-stripe-plans.mjs
+```
+
+2. Copiar las variables impresas a `apps/web/.env.local`.
+3. Reenviar webhooks al servidor local y copiar el `whsec_...` que imprime a `STRIPE_WEBHOOK_SECRET`:
+
+```bash
+stripe listen --forward-to localhost:3000/api/webhooks/stripe
+```
+
+4. Disparar eventos de prueba:
+
+```bash
+stripe trigger checkout.session.completed
+```
+
+```bash
+stripe trigger invoice.payment_failed
+```
+
+Tarjetas de prueba: `4242 4242 4242 4242` (exito), `4000 0000 0000 0341` (falla al cobrar despues).
+
+## Migracion (siempre primero en el emulador)
+
+```bash
+pnpm --filter functions build
+```
+
+```bash
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 GCLOUD_PROJECT=demo-maat node functions/scripts/migrate-plans.cjs --dry-run
+```
+
+Contra el proyecto real exige `--project` explicito y credenciales de administrador; correr primero con `--dry-run`
+y revisar la lista `reviews`. Es idempotente y nunca borra datos.
+
+## Pruebas
+
+```bash
+pnpm --filter @maat/plans test
+```
+
+```bash
+pnpm --filter @maat/rules-tests test
+```
+
+La segunda levanta los emuladores de Firestore y Storage (requiere JDK 21+; en esta Mac sirve el de Android Studio:
+`JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`) y necesita `pnpm --filter functions build`.
+
+## Orden de despliegue
+
+1. Secretos de App Hosting y variables de Stripe.
+2. `firebase deploy --only functions` (triggers de contadores y job diario).
+3. Migracion (dry-run, revisar, ejecutar).
+4. `firebase deploy --only firestore:rules,storage` (las reglas bloquean el alta de negocios por cliente).
+5. Web (App Hosting) y registrar el webhook de produccion con `--webhook-url`.
+
+## Pendientes para Agy (UI/UX)
+
+Diseno visual de `/admin/plan`, `UpgradeModal`, `PlanGate`, `UsageMeter`, `TrialBanner`, `WebAccessGate` y el
+modal de prueba al terminar el registro (llama `startProTrial`). En movil, integrar `PlanProvider` cuando exista
+autenticacion en `apps/mobile`. No cambiar la logica: los contratos estan en `@maat/plans` (`PlanStatus`, `PlanView`).

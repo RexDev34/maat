@@ -38,3 +38,12 @@ choque entre esa especificacion, los skills `maat-rewards-*` y el codigo existen
 - **Registros en solo lectura** (`overLimit: true`) siguen pudiendo: descontar stock por venta y borrarse
   si el dueno decide liberar espacio.
 - **Prueba**: el modal se ofrece al terminar el registro; "Ahora no" no consume la prueba.
+- **Consulta de IA** = cada llamada al modelo hecha para el negocio: respuesta de IA en el chat con clientes y
+  copiloto del dueno. La IA de decisiones es por reglas (no llama al modelo) y no consume cuota.
+- **Una cuenta = un tenant**: un dueno que ya tiene negocio no puede crear otro tenant por onboarding; los
+  negocios adicionales son sucursales (`POST /api/branches`) y cuentan contra `branches`.
+- **Avisos persistentes**: los limites de una sola unidad (el dueno, la sucursal principal, una caja en Free) no
+  generan banner fijo; se avisa al intentar crear.
+- **Historial de reportes**: el generador de reportes recorta el rango a `reportHistoryDays` y lo avisa.
+- **Precios heredados** (sandbox: Starter $199, Pro $549, Enterprise $1,199) no coinciden con la especificacion.
+  Las suscripciones existentes se reconocen con `STRIPE_PRICE_LEGACY_MAP`; las nuevas usan los precios del script.
