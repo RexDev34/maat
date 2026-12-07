@@ -51,6 +51,7 @@ async function notifyTrialWillEnd(subscription: Stripe.Subscription) {
   const tenantId = subscription.metadata?.tenantId;
   if (!tenantId || !/^[A-Za-z0-9_-]{1,128}$/.test(tenantId)) return;
   const tenant = (await db().collection('businesses').doc(tenantId).get()).data();
+  if (!tenant) return;
   const payload = {
     businessId: tenantId,
     type: 'SYSTEM',

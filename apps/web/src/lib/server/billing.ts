@@ -122,7 +122,14 @@ export async function syncTenantFromSubscription(subscriptionId: string, opts: {
     return null;
   }
   const tenantRef = db().collection('businesses').doc(tenantId);
-  const tenant = (await tenantRef.get()).data() ?? {};
+  const tenantSnap = await tenantRef.get();
+  // La cuenta de Stripe puede compartirse con pruebas locales u otros entornos: nunca crear un negocio
+  // a partir de un aviso que apunta a uno que no existe aqui.
+  if (!tenantSnap.exists) {
+    console.warn('[billing] suscripcion de un negocio que no existe en este entorno', { subscriptionId, tenantId });
+    return null;
+  }
+  const tenant = tenantSnap.data() ?? {};
 
   // Una suscripcion vieja (reemplazada) no debe pisar a la actual.
   if (tenant.stripeSubscriptionId && tenant.stripeSubscriptionId !== sub.id && sub.status === 'canceled') {
