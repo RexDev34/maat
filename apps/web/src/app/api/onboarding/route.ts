@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
+import { getEffectiveLimits } from '@maat/plans';
 import { adminAuth, adminDb } from '@/lib/firebase-admin';
 
-const MAX_OWNED_BUSINESSES_PER_USER = 10;
 
 export async function POST(req: Request) {
   try {
@@ -41,17 +41,22 @@ export async function POST(req: Request) {
         ? displayName.trim().slice(0, 120)
         : decodedToken.name || 'Owner';
 
-    // Guard against unbounded business creation
+    // Una cuenta = un tenant. Negocios adicionales son sucursales (POST /api/branches) y cuentan
+    // contra el limite `branches` del plan.
     const existingOwnedSnap = await adminDb
       .collection('businesses')
       .where('ownerId', '==', authenticatedUid)
-      .limit(MAX_OWNED_BUSINESSES_PER_USER)
+      .limit(1)
       .get();
 
-    if (existingOwnedSnap.size >= MAX_OWNED_BUSINESSES_PER_USER) {
+    if (!existingOwnedSnap.empty) {
       return NextResponse.json(
-        { error: 'Has alcanzado el límite máximo de negocios permitidos para esta cuenta.' },
-        { status: 429 }
+        {
+          error: 'Tu cuenta ya tiene un negocio. Para abrir otro punto de venta agrega una sucursal desde Mi plan.',
+          code: 'TENANT_EXISTS',
+          businessId: existingOwnedSnap.docs[0].id,
+        },
+        { status: 409 }
       );
     }
 
@@ -73,8 +78,12 @@ export async function POST(req: Request) {
     batch.set(businessRef, {
       name: trimmedBusinessName,
       createdAt: now,
-      subscriptionStatus: 'active',
+      subscriptionStatus: 'free',
       plan: 'FREE',
+      planId: 'free',
+      effectiveLimits: getEffectiveLimits('free'),
+      tenantId: businessRef.id,
+      isMainBranch: true,
       ownerId: authenticatedUid,
     });
 

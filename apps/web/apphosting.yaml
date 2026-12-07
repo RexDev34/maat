@@ -47,22 +47,55 @@ env:
     availability:
       - BUILD
       - RUNTIME
-  - variable: NEXT_PUBLIC_STRIPE_STARTER_PRICE_ID
-    value: "price_1Ugwhh5OwJhTlNBlJJBKetke"
-    availability:
-      - BUILD
-      - RUNTIME
-  - variable: NEXT_PUBLIC_STRIPE_PRO_PRICE_ID
-    value: "price_1Ugwhj5OwJhTlNBl4EfyJoZN"
-    availability:
-      - BUILD
-      - RUNTIME
-  - variable: NEXT_PUBLIC_STRIPE_ENTERPRISE_PRICE_ID
-    value: "price_1Ugwhm5OwJhTlNBlA8X5sGA1"
-    availability:
-      - BUILD
-      - RUNTIME
   - variable: STRIPE_SECRET_KEY
     secret: STRIPE_SECRET_KEY
+    availability:
+      - RUNTIME
+  - variable: STRIPE_WEBHOOK_SECRET
+    secret: STRIPE_WEBHOOK_SECRET
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_STARTER_MONTHLY
+    secret: STRIPE_PRICE_STARTER_MONTHLY
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_STARTER_ANNUAL
+    secret: STRIPE_PRICE_STARTER_ANNUAL
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_PRO_MONTHLY
+    secret: STRIPE_PRICE_PRO_MONTHLY
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_PRO_ANNUAL
+    secret: STRIPE_PRICE_PRO_ANNUAL
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_ENTERPRISE_MONTHLY
+    secret: STRIPE_PRICE_ENTERPRISE_MONTHLY
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_ADDON_USER
+    secret: STRIPE_PRICE_ADDON_USER
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_ADDON_BRANCH
+    secret: STRIPE_PRICE_ADDON_BRANCH
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_ADDON_AI200
+    secret: STRIPE_PRICE_ADDON_AI200
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_ADDON_STORAGE10GB
+    secret: STRIPE_PRICE_ADDON_STORAGE10GB
+    availability:
+      - RUNTIME
+  - variable: STRIPE_TAX_RATE_IVA
+    secret: STRIPE_TAX_RATE_IVA
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PORTAL_CONFIGURATION_ID
+    secret: STRIPE_PORTAL_CONFIGURATION_ID
     availability:
       - RUNTIME

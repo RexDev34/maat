@@ -1,182 +1,130 @@
 import { NextResponse } from 'next/server';
-import { stripe } from '@/lib/stripe';
-import { adminDb } from '@/lib/firebase-admin';
+import type Stripe from 'stripe';
+import { FieldValue } from 'firebase-admin/firestore';
+import { getStripe, syncTenantFromSubscription } from '@/lib/server/billing';
+import { db } from '@/lib/server/tenant';
 
-const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+/**
+ * Webhook unico de Stripe (cuenta Maat Platform).
+ * - Firma verificada con STRIPE_WEBHOOK_SECRET.
+ * - Idempotente por event.id (stripeWebhookEvents/{id}); si el proceso falla el candado se libera y
+ *   respondemos 500 para que Stripe reintente.
+ * - Cada evento vuelve a leer la suscripcion en Stripe y recalcula plan, add-ons y effectiveLimits.
+ */
+export const runtime = 'nodejs';
 
-export async function POST(req: Request) {
-  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
-  const signature = req.headers.get('stripe-signature');
+const HANDLED = new Set([
+  'checkout.session.completed',
+  'customer.subscription.created',
+  'customer.subscription.updated',
+  'customer.subscription.deleted',
+  'customer.subscription.trial_will_end',
+  'invoice.paid',
+  'invoice.payment_failed',
+]);
 
-  if (!webhookSecret) {
-    console.error('STRIPE_WEBHOOK_SECRET is not configured.');
-    return NextResponse.json({ error: 'Webhook endpoint not configured.' }, { status: 500 });
-  }
+function idOf(value: string | { id: string } | null | undefined): string | null {
+  if (!value) return null;
+  return typeof value === 'string' ? value : value.id;
+}
 
-  if (!signature) {
-    return NextResponse.json({ error: 'Missing stripe-signature header.' }, { status: 400 });
-  }
-
-  if (!adminDb) {
-    console.error('Firebase Admin DB is not initialized for Stripe webhook.');
-    return NextResponse.json({ error: 'Database unavailable.' }, { status: 503 });
-  }
-
-  const body = await req.text();
-  let event;
-
-  try {
-    event = stripe.webhooks.constructEvent(body, signature, webhookSecret);
-  } catch (error: any) {
-    console.error('Webhook signature verification failed:', error?.message);
-    return NextResponse.json({ error: 'Webhook signature verification failed.' }, { status: 400 });
-  }
-
-  // Idempotency guard: skip duplicate Stripe webhook deliveries
-  const eventRef = adminDb.collection('stripeWebhookEvents').doc(event.id);
-  try {
-    const alreadyProcessed = await adminDb.runTransaction(async (tx) => {
-      const snap = await tx.get(eventRef);
-      if (snap.exists) return true;
-      tx.create(eventRef, {
-        eventId: event.id,
-        type: event.type,
-        receivedAt: new Date(),
-      });
-      return false;
-    });
-    if (alreadyProcessed) {
-      return NextResponse.json({ received: true, duplicate: true });
-    }
-  } catch (idempErr) {
-    console.error('Webhook idempotency check failed:', idempErr);
-    return NextResponse.json({ error: 'Internal processing error.' }, { status: 500 });
-  }
-
-  const activateSubscription = async (session: any) => {
-    const businessId = typeof session.metadata?.businessId === 'string' ? session.metadata.businessId.trim() : '';
-    const rawPlan = String(session.metadata?.planId || 'PRO').toUpperCase();
-    const targetPlan = ['STARTER', 'PRO', 'ENTERPRISE'].includes(rawPlan) ? rawPlan : 'PRO';
-
-    if (!SAFE_ID_RE.test(businessId)) return;
-
-    await adminDb.collection('businesses').doc(businessId).update({
-      subscriptionStatus: 'active',
-      stripeSubscriptionId: session.subscription || null,
-      stripeCustomerId: session.customer || null,
-      plan: targetPlan,
-      updatedAt: new Date(),
-    });
-  };
-
+function subscriptionIdOf(event: Stripe.Event): string | null {
+  const obj = event.data.object as unknown as Record<string, unknown>;
   switch (event.type) {
     case 'checkout.session.completed': {
-      const session = event.data.object as any;
-      // Only activate paid subscriptions (async payment methods wait for async_payment_succeeded)
-      if (session.payment_status === 'paid') {
-        try {
-          await activateSubscription(session);
-        } catch (dbError) {
-          console.error('Failed to activate business subscription:', dbError);
-          return NextResponse.json({ error: 'Failed to process event.' }, { status: 500 });
-        }
-      }
-      break;
+      const session = event.data.object as Stripe.Checkout.Session;
+      return session.mode === 'subscription' ? idOf(session.subscription) : null;
     }
-
-    case 'checkout.session.async_payment_succeeded': {
-      const session = event.data.object as any;
-      try {
-        await activateSubscription(session);
-      } catch (dbError) {
-        console.error('Failed to activate async business subscription:', dbError);
-        return NextResponse.json({ error: 'Failed to process event.' }, { status: 500 });
-      }
-      break;
-    }
-
-    case 'customer.subscription.updated': {
-      const subscription = event.data.object as any;
-      try {
-        const snapshot = await adminDb
-          .collection('businesses')
-          .where('stripeSubscriptionId', '==', subscription.id)
-          .get();
-
-        if (!snapshot.empty) {
-          const status = String(subscription.status || '').toLowerCase();
-          const shouldDowngrade = ['canceled', 'unpaid', 'incomplete_expired'].includes(status);
-          await Promise.all(
-            snapshot.docs.map((doc) =>
-              doc.ref.update({
-                subscriptionStatus: status || 'unknown',
-                ...(shouldDowngrade ? { plan: 'FREE' } : {}),
-                updatedAt: new Date(),
-              })
-            )
-          );
-        }
-      } catch (dbError) {
-        console.error('Failed to update subscription status:', dbError);
-        return NextResponse.json({ error: 'Failed to process event.' }, { status: 500 });
-      }
-      break;
-    }
-
+    case 'invoice.paid':
     case 'invoice.payment_failed': {
-      const invoice = event.data.object as any;
-      const subscriptionId = invoice.subscription;
-      if (subscriptionId) {
-        try {
-          const snapshot = await adminDb
-            .collection('businesses')
-            .where('stripeSubscriptionId', '==', subscriptionId)
-            .get();
-          await Promise.all(
-            snapshot.docs.map((doc) =>
-              doc.ref.update({
-                subscriptionStatus: 'past_due',
-                updatedAt: new Date(),
-              })
-            )
-          );
-        } catch (dbError) {
-          console.error('Failed to mark subscription past_due:', dbError);
-          return NextResponse.json({ error: 'Failed to process event.' }, { status: 500 });
-        }
-      }
-      break;
+      const invoice = event.data.object as Stripe.Invoice;
+      return idOf(invoice.parent?.subscription_details?.subscription ?? null);
     }
-
-    case 'customer.subscription.deleted': {
-      const subscription = event.data.object as any;
-      try {
-        const snapshot = await adminDb
-          .collection('businesses')
-          .where('stripeSubscriptionId', '==', subscription.id)
-          .get();
-
-        if (!snapshot.empty) {
-          await Promise.all(
-            snapshot.docs.map((doc) =>
-              doc.ref.update({
-                subscriptionStatus: 'canceled',
-                plan: 'FREE',
-                updatedAt: new Date(),
-              })
-            )
-          );
-        }
-      } catch (dbError) {
-        console.error('Failed to downgrade subscription:', dbError);
-        return NextResponse.json({ error: 'Failed to process event.' }, { status: 500 });
-      }
-      break;
-    }
-
     default:
-      break;
+      return typeof obj.id === 'string' && obj.object === 'subscription' ? obj.id : null;
+  }
+}
+
+async function notifyTrialWillEnd(subscription: Stripe.Subscription) {
+  const tenantId = subscription.metadata?.tenantId;
+  if (!tenantId || !/^[A-Za-z0-9_-]{1,128}$/.test(tenantId)) return;
+  const tenant = (await db().collection('businesses').doc(tenantId).get()).data();
+  const payload = {
+    businessId: tenantId,
+    type: 'SYSTEM',
+    eventType: 'TRIAL_WILL_END',
+    title: 'Tu prueba termina en 3 días',
+    message: 'Tu primer cobro se hará al terminar la prueba. Puedes revisar tu plan cuando quieras.',
+    link: '/admin/plan',
+    isRead: false,
+    createdAt: Date.now(),
+  };
+  await db().collection('businesses').doc(tenantId).collection('notifications').add(payload);
+  if (typeof tenant?.ownerId === 'string') {
+    await db().collection('users').doc(tenant.ownerId).collection('notifications').add(payload);
+  }
+}
+
+async function processEvent(event: Stripe.Event) {
+  if (event.type === 'customer.subscription.trial_will_end') {
+    await notifyTrialWillEnd(event.data.object as Stripe.Subscription);
+  }
+  const subscriptionId = subscriptionIdOf(event);
+  if (!subscriptionId) return;
+  const paymentFailedAt =
+    event.type === 'invoice.payment_failed' ? new Date(event.created * 1000) : undefined;
+  await syncTenantFromSubscription(subscriptionId, { paymentFailedAt });
+}
+
+export async function POST(req: Request) {
+  const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+  if (!webhookSecret) {
+    console.error('[stripe-webhook] STRIPE_WEBHOOK_SECRET no configurado');
+    return NextResponse.json({ error: 'Webhook no configurado.' }, { status: 500 });
+  }
+  const signature = req.headers.get('stripe-signature');
+  if (!signature) {
+    return NextResponse.json({ error: 'Falta la firma de Stripe.' }, { status: 400 });
   }
 
-  return NextResponse.json({ received: true });
+  let event: Stripe.Event;
+  try {
+    const body = await req.text();
+    event = getStripe().webhooks.constructEvent(body, signature, webhookSecret);
+  } catch (error) {
+    console.error('[stripe-webhook] firma invalida', (error as Error)?.message);
+    return NextResponse.json({ error: 'Firma inválida.' }, { status: 400 });
+  }
+
+  if (!HANDLED.has(event.type)) {
+    return NextResponse.json({ received: true, ignored: true });
+  }
+
+  const lockRef = db().collection('stripeWebhookEvents').doc(event.id);
+  try {
+    await lockRef.create({
+      eventId: event.id,
+      type: event.type,
+      livemode: event.livemode,
+      receivedAt: FieldValue.serverTimestamp(),
+      status: 'processing',
+    });
+  } catch (error) {
+    // ALREADY_EXISTS: entrega repetida (o en proceso) -> sin efecto.
+    if ((error as { code?: number }).code === 6) {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+    console.error('[stripe-webhook] no se pudo registrar el evento', error);
+    return NextResponse.json({ error: 'Error interno.' }, { status: 500 });
+  }
+
+  try {
+    await processEvent(event);
+    await lockRef.set({ status: 'processed', processedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return NextResponse.json({ received: true });
+  } catch (error) {
+    console.error('[stripe-webhook] fallo al procesar', event.type, event.id, error);
+    await lockRef.delete().catch(() => undefined);
+    return NextResponse.json({ error: 'Error al procesar el evento.' }, { status: 500 });
+  }
 }

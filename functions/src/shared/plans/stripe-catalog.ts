@@ -63,6 +63,14 @@ export function buildPriceCatalog(env: Record<string, string | undefined>): Pric
       (planPrices[planId] ??= {})[interval] = price;
     }
   }
+  // Precios heredados (suscripciones existentes antes de esta tabla): solo para reconocer el plan,
+  // nunca para vender. Formato: STRIPE_PRICE_LEGACY_MAP="price_a:starter,price_b:pro:annual".
+  for (const entry of (env.STRIPE_PRICE_LEGACY_MAP ?? '').split(',')) {
+    const [price, plan, interval] = entry.trim().split(':');
+    if (!price || !/^price_[A-Za-z0-9]+$/.test(price) || planByPrice[price]) continue;
+    if (plan !== 'starter' && plan !== 'pro' && plan !== 'enterprise') continue;
+    planByPrice[price] = { planId: plan, interval: interval === 'annual' ? 'annual' : 'monthly' };
+  }
   for (const [addOn, envKey] of Object.entries(STRIPE_ADDON_PRICE_ENV) as Array<[AddOnId, string]>) {
     const price = readEnv(env, envKey);
     if (!price) continue;

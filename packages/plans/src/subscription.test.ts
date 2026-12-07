@@ -191,4 +191,12 @@ describe('buildPriceCatalog (price_id -> planId / addOnId desde variables de ent
       unknownPriceIds: ['price_unknown'],
     });
   });
+
+  it('reconoce precios heredados sin ofrecerlos a la venta', () => {
+    const cat = buildPriceCatalog({ ...env, STRIPE_PRICE_LEGACY_MAP: 'price_old1:pro, price_old2:starter:annual, price_bad:gold, nope:pro' });
+    expect(cat.planByPrice.price_old1).toEqual({ planId: 'pro', interval: 'monthly' });
+    expect(cat.planByPrice.price_old2).toEqual({ planId: 'starter', interval: 'annual' });
+    expect(cat.planByPrice.price_bad).toBeUndefined();
+    expect(cat.priceFor('pro', 'monthly')).toBe('price_pm');
+  });
 });

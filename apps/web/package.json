@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@maat/core": "workspace:*",
+    "@maat/plans": "workspace:*",
     "@maat/types": "workspace:*",
     "firebase": "^11.10.0",
     "firebase-admin": "^14.1.0",

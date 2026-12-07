@@ -241,6 +241,9 @@ importers:
       '@maat/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@maat/plans':
+        specifier: workspace:*
+        version: link:../../packages/plans
       '@maat/types':
         specifier: workspace:*
         version: link:../../packages/types

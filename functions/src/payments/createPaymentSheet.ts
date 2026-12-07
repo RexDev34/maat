@@ -10,6 +10,7 @@ import {
 } from "../shared/errors";
 import { verifyAuthenticated, verifyBusinessMember } from "../security/authorization";
 import { enforceRateLimit } from "../security/rateLimits";
+import { loadTenant } from "../plans/tenant";
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -18,20 +19,6 @@ const ALLOWED_PORTAL_HOSTS = new Set<string>([
   "app.maat.com",
   "www.maat.app",
 ]);
-
-const ALLOWED_SUBSCRIPTION_PRICE_IDS = new Set<string>(
-  [
-    process.env.STRIPE_STARTER_PRICE_ID,
-    process.env.STRIPE_PRO_PRICE_ID,
-    process.env.STRIPE_ENTERPRISE_PRICE_ID,
-    process.env.NEXT_PUBLIC_STRIPE_STARTER_PRICE_ID,
-    process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE_ID,
-    process.env.NEXT_PUBLIC_STRIPE_ENTERPRISE_PRICE_ID,
-    "price_1Ugwhh5OwJhTlNBlJJBKetke",
-    "price_1Ugwhj5OwJhTlNBl4EfyJoZN",
-    "price_1Ugwhm5OwJhTlNBlA8X5sGA1",
-  ].filter((v): v is string => Boolean(v && v.trim()))
-);
 
 function getSafeReturnUrl(rawUrl?: string): string {
   const fallback = "https://maat.app/billing";
@@ -204,81 +191,6 @@ export const paymentsCreatePaymentSheet = onCall(
 );
 
 /**
- * Creates a Stripe Billing Subscription strictly for an authorized business OWNER/ADMIN.
- */
-export const paymentsCreateSubscription = onCall(
-  CALLABLE_OPTIONS,
-  async (request) => {
-    const actor = verifyAuthenticated(request);
-    const data = (request.data || {}) as {
-      priceId?: string;
-      businessId?: string;
-      customerName?: string;
-    };
-
-    const businessId = String(data.businessId || "").trim();
-    const priceId = String(data.priceId || "").trim();
-
-    if (!SAFE_ID_RE.test(businessId)) {
-      invalidArgumentError("Se requiere businessId válido.");
-    }
-    if (!priceId || !ALLOWED_SUBSCRIPTION_PRICE_IDS.has(priceId)) {
-      invalidArgumentError("El priceId proporcionado no es un plan válido.");
-    }
-
-    await verifyBusinessMember(request, businessId, ["OWNER", "ADMIN"]);
-
-    const bizRef = db.collection("businesses").doc(businessId);
-    const bizSnap = await bizRef.get();
-    if (!bizSnap.exists) {
-      notFoundError("Negocio no encontrado.");
-    }
-
-    let customerId = String(bizSnap.data()?.stripeCustomerId || "").trim();
-    if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: actor.email || undefined,
-        name: String(data.customerName || bizSnap.data()?.name || "Suscriptor MAAT").slice(0, 120),
-        metadata: {
-          userId: actor.uid,
-          businessId,
-        },
-      });
-      customerId = customer.id;
-      await bizRef.set(
-        {
-          stripeCustomerId: customerId,
-          updatedAt: FieldValue.serverTimestamp(),
-        },
-        { merge: true }
-      );
-    }
-
-    const subscription = await stripe.subscriptions.create({
-      customer: customerId,
-      items: [{ price: priceId }],
-      payment_behavior: "default_incomplete",
-      payment_settings: { save_default_payment_method: "on_subscription" },
-      expand: ["latest_invoice.payment_intent"],
-      metadata: {
-        userId: actor.uid,
-        businessId,
-      },
-    });
-
-    const latestInvoice = subscription.latest_invoice as any;
-    const clientSecret = latestInvoice?.payment_intent?.client_secret || null;
-
-    return {
-      subscriptionId: subscription.id,
-      customerId,
-      status: subscription.status,
-      clientSecret,
-    };
-  }
-);
-
-/**
  * Creates a Stripe Customer Billing Portal session URL strictly for an authorized business OWNER/ADMIN.
  */
 export const paymentsCreateCustomerPortalSession = onCall(
@@ -302,7 +214,9 @@ export const paymentsCreateCustomerPortalSession = onCall(
       notFoundError("Negocio no encontrado.");
     }
 
-    const customerId = String(bizSnap.data()?.stripeCustomerId || "").trim();
+    // El cliente de Stripe vive en el negocio principal (tenant); las sucursales lo comparten.
+    const { data: tenant } = await loadTenant(businessId);
+    const customerId = String(tenant.stripeCustomerId || "").trim();
     if (!customerId) {
       failedPreconditionError("Este negocio aún no tiene una cuenta de facturación activa en Stripe.");
     }
