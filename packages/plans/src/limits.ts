@@ -165,3 +165,20 @@ export function minimumPlanForLimit(key: NumericLimitKey, needed: number, above?
   }
   return null;
 }
+
+/**
+ * Recorta un rango de reporte a `reportHistoryDays` (los datos viejos se conservan, solo se ocultan).
+ * -1 = historial completo.
+ */
+export function clampReportRange(
+  start: Date,
+  end: Date,
+  reportHistoryDays: number,
+  now: Date = new Date()
+): { start: Date; end: Date; clipped: boolean; earliest: Date | null } {
+  if (isUnlimited(reportHistoryDays)) return { start, end, clipped: false, earliest: null };
+  const earliest = new Date(now.getTime() - Math.max(0, reportHistoryDays) * 24 * 60 * 60 * 1000);
+  const clippedStart = start.getTime() < earliest.getTime() ? earliest : start;
+  const clippedEnd = end.getTime() < clippedStart.getTime() ? clippedStart : end;
+  return { start: clippedStart, end: clippedEnd, clipped: clippedStart !== start, earliest };
+}

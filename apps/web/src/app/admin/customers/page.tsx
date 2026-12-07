@@ -1,5 +1,6 @@
 "use client";
 
+import { OverLimitBadge, overLimitReason } from '@/components/plan/OverLimitBadge';
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { getCustomers, Customer, addCustomer, updateCustomer, deleteCustomer } from '@/lib/customers';
@@ -15,7 +16,7 @@ import { useAlertModal } from '@/context/AlertModalContext';
 export default function CustomersPage() {
   const { user } = useAuth();
   const { t } = useTranslation();
-  const { showConfirm } = useAlertModal();
+  const { showAlert, showConfirm } = useAlertModal();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -58,6 +59,11 @@ export default function CustomersPage() {
   };
 
   const handleEdit = (customer: Customer) => {
+    const readOnly = overLimitReason(customer);
+    if (readOnly) {
+      void showAlert({ type: 'warning', message: readOnly });
+      return;
+    }
     setEditingCustomer(customer);
     setName(customer.name);
     setEmail(customer.email || '');
@@ -197,11 +203,14 @@ export default function CustomersPage() {
                       <div>{customer.email}</div>
                       <div>{customer.phone}</div>
                     </td>
-                    <td className="px-6 py-4 text-sm text-text-secondary max-w-[200px] truncate">{customer.address || '-'}</td>
+                    <td className="px-6 py-4 text-sm text-text-secondary max-w-[200px] truncate">
+                      {customer.address || '-'} <OverLimitBadge record={customer} />
+                    </td>
                     <td className="px-6 py-4 text-right">
                       <div className="flex justify-end gap-2">
                         <button 
                           onClick={() => handleEdit(customer)}
+                          aria-disabled={Boolean(customer.overLimit)}
                           className="p-2 text-text-secondary hover:text-primary hover:bg-primary/10 rounded-lg transition-all"
                         >
                           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">

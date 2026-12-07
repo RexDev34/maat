@@ -239,3 +239,22 @@ describe('minimumPlanForLimit', () => {
     expect(minimumPlanForLimit('users', 500)).toBeNull();
   });
 });
+
+describe('clampReportRange (historial de reportes)', () => {
+  const now = new Date('2026-12-06T12:00:00Z');
+  it('Free ve 30 dias; lo anterior se oculta sin borrarse', async () => {
+    const { clampReportRange } = await import('./index');
+    const r = clampReportRange(new Date('2026-01-01T00:00:00Z'), now, 30, now);
+    expect(r.clipped).toBe(true);
+    expect(r.start.toISOString()).toBe('2026-11-06T12:00:00.000Z');
+  });
+  it('dentro del historial no cambia', async () => {
+    const { clampReportRange } = await import('./index');
+    const start = new Date('2026-12-01T00:00:00Z');
+    expect(clampReportRange(start, now, 30, now)).toMatchObject({ start, clipped: false });
+  });
+  it('ilimitado no recorta', async () => {
+    const { clampReportRange } = await import('./index');
+    expect(clampReportRange(new Date(0), now, -1, now).clipped).toBe(false);
+  });
+});

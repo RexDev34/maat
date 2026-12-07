@@ -1,5 +1,6 @@
 "use client";
 
+import { OverLimitBadge, overLimitReason } from '@/components/plan/OverLimitBadge';
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { getServices, deleteService, Service } from '@/lib/services';
@@ -70,6 +71,11 @@ export default function ServicesPage() {
   };
 
   const openEditModal = (service: Service) => {
+    const readOnly = overLimitReason(service);
+    if (readOnly) {
+      void showAlert({ type: 'warning', message: readOnly });
+      return;
+    }
     setEditingService(service);
     setIsModalOpen(true);
   };
@@ -188,6 +194,7 @@ export default function ServicesPage() {
                   </div>
 
                   {/* Actions */}
+                  <OverLimitBadge record={service} />
                   <div className="flex gap-2 mt-5">
                     <button 
                       onClick={() => openEditModal(service)}

@@ -57,6 +57,7 @@ export const es = {
     copied: "¡Copiado!",
   },
   nav: {
+    plan: "Mi plan",
     dashboard: "Dashboard",
     pos: "Punto de Venta",
     transactions: "Transacciones",

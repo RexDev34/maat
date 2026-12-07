@@ -43,6 +43,8 @@ export interface PublicBusiness {
     email?: string;
   };
   ratingAverage?: number;
+  /** Marca "Hecho con MAAT" (solo plan Free); la escribe el servidor en publicProfiles. */
+  brandingWatermark?: boolean;
   reviewCount?: number;
   isPublic?: boolean;
   isOpenNow?: boolean;
@@ -150,6 +152,7 @@ function normalizeBusinessDoc(id: string, data: Record<string, any>): PublicBusi
       email: data.contact?.email || data.email,
     },
     ratingAverage: typeof data.ratingAverage === "number" ? data.ratingAverage : 5.0,
+    brandingWatermark: data.brandingWatermark !== false,
     reviewCount: typeof data.reviewCount === "number" ? data.reviewCount : data.ratingCount || 0,
     isPublic: true,
     isOpenNow: (() => {

@@ -14,6 +14,9 @@ import { uploadCompressedBusinessAsset } from './storage-uploads';
 import { CursorPage, fetchCollectionPage, fetchCollectionWithDeltaSync } from './delta-sync';
 
 export interface Service {
+  /** Excede el plan actual: visible pero en solo lectura (lo marca el servidor). */
+  overLimit?: boolean;
+  overLimitReason?: string;
   id?: string;
   name: string;
   description: string;

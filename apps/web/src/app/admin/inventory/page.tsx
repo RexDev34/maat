@@ -1,5 +1,6 @@
 "use client";
 
+import { OverLimitBadge, overLimitReason } from '@/components/plan/OverLimitBadge';
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { getProducts, Product, deleteProduct } from '@/lib/inventory';
@@ -16,7 +17,7 @@ import { useAlertModal } from '@/context/AlertModalContext';
 export default function InventoryPage() {
   const { user } = useAuth();
   const { t } = useTranslation();
-  const { showConfirm } = useAlertModal();
+  const { showAlert, showConfirm } = useAlertModal();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -91,6 +92,11 @@ export default function InventoryPage() {
   };
 
   const handleEdit = (product: Product) => {
+    const readOnly = overLimitReason(product);
+    if (readOnly) {
+      void showAlert({ type: 'warning', message: readOnly });
+      return;
+    }
     setEditingProduct(product);
     setIsModalOpen(true);
   };
@@ -224,7 +230,9 @@ export default function InventoryPage() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4 text-sm font-mono text-text-secondary">{product.sku}</td>
+                    <td className="px-6 py-4 text-sm font-mono text-text-secondary">
+                      {product.sku} <OverLimitBadge record={product} />
+                    </td>
                     <td className="px-6 py-4 text-sm">
                       <span className="px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-xs">
                         {product.category || t('inventory.uncategorized')}
@@ -253,6 +261,7 @@ export default function InventoryPage() {
                           </button>
                           <button 
                             onClick={() => handleEdit(product)}
+                            aria-disabled={Boolean(product.overLimit)}
                             className="p-2 text-text-secondary hover:text-primary hover:bg-primary/10 rounded-lg transition-all"
                             title={t('inventory.editProduct')}
                           >

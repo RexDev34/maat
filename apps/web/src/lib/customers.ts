@@ -14,6 +14,9 @@ import { invalidateCache, updateCachedData } from './cache';
 import { CursorPage, fetchCollectionPage, fetchCollectionWithDeltaSync } from './delta-sync';
 
 export interface Customer {
+  /** Excede el plan actual: visible pero en solo lectura (lo marca el servidor). */
+  overLimit?: boolean;
+  overLimitReason?: string;
   id?: string;
   name: string;
   email?: string;

@@ -1,5 +1,6 @@
 "use client";
 
+import { MadeWithMaat } from '@/components/plan/MadeWithMaat';
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -514,6 +515,10 @@ export default function StorefrontPage() {
           )
         )}
       </main>
+
+      <footer className="flex justify-center py-6">
+        <MadeWithMaat show={business.brandingWatermark !== false} />
+      </footer>
 
       {/* Floating AI Chatbot for this business */}
       <PublicChatWidget businessId={business.id} businessName={business.name} />

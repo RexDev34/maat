@@ -19,6 +19,7 @@ export default function UpgradeButton() {
     }
   }, [user?.currentBusinessId]);
 
+  // Se muestra en Free, Starter y durante la prueba (hay un plan superior al cual mejorar).
   if (!plan || plan === 'ENTERPRISE' || plan === 'PRO') return null;
 
   return (

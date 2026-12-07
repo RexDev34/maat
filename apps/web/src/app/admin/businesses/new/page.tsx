@@ -4,8 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { db } from '@/lib/firebase';
-import { doc, setDoc, collection, arrayUnion, updateDoc, getDoc } from 'firebase/firestore';
+import { createBranch } from '@/lib/subscriptions';
 import { CustomSelect } from '@/components/ui/CustomSelect';
 import { PhoneInput } from '@/components/ui/PhoneInput';
 import { useTranslation } from '@/context/LanguageContext';
@@ -53,20 +52,13 @@ export default function NewBusinessPage() {
     try {
       const schema = NICHE_SCHEMAS[nicheId];
       const cleanName = businessName.trim();
-      const slug = cleanName
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '');
+      if (!user.currentBusinessId) {
+        throw new Error(isEn ? 'No active business found.' : 'No hay un negocio principal activo.');
+      }
 
-      const businessRef = doc(collection(db, 'businesses'));
-      const now = new Date();
-
-      await setDoc(businessRef, {
+      // Alta en servidor: valida el limite de sucursales del plan y copia plan y limites.
+      await createBranch(user.currentBusinessId, {
         name: cleanName,
-        slug: `${slug || 'negocio'}-${businessRef.id.slice(0, 5).toLowerCase()}`,
-        industry: nicheId,
         nicheId,
         businessTypeName: schema?.name || nicheId,
         country,
@@ -76,51 +68,7 @@ export default function NewBusinessPage() {
         currency,
         timeZone,
         taxRate: parseFloat(taxRate) || 0,
-        isPublic: true,
-        createdAt: now,
-        updatedAt: now,
-        subscriptionStatus: 'active',
-        plan: 'FREE',
-        ownerId: user.uid,
       });
-
-      const ownerDisplayName = user.displayName || user.email?.split('@')[0] || 'Propietario';
-
-      await setDoc(doc(db, 'businessMembers', `${businessRef.id}_${user.uid}`), {
-        businessId: businessRef.id,
-        userId: user.uid,
-        email: user.email || '',
-        displayName: ownerDisplayName,
-        phone: phone.trim(),
-        role: 'OWNER',
-        status: 'active',
-        joinedAt: now,
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      const userRef = doc(db, 'users', user.uid);
-      const userSnap = await getDoc(userRef);
-      const membershipData = {
-        businessId: businessRef.id,
-        businessName: cleanName,
-        role: 'OWNER',
-      };
-
-      if (userSnap.exists()) {
-        await updateDoc(userRef, {
-          memberships: arrayUnion(membershipData),
-          currentBusinessId: businessRef.id,
-        });
-      } else {
-        await setDoc(userRef, {
-          email: user.email || '',
-          displayName: ownerDisplayName,
-          memberships: [membershipData],
-          currentBusinessId: businessRef.id,
-          createdAt: now,
-        });
-      }
 
       await showAlert({
         type: 'success',
@@ -130,10 +78,10 @@ export default function NewBusinessPage() {
       });
 
       window.location.href = '/admin';
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error creating new business:', err);
       setError(
-        err?.message ||
+        (err as Error)?.message ||
           (isEn ? 'Could not register the new business.' : 'No se pudo registrar el nuevo negocio.')
       );
       setSubmitting(false);

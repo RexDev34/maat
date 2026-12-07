@@ -1,4 +1,5 @@
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
+import { limitsOf } from "../plans/tenant";
 import { db, FieldValue } from "../shared/firestore";
 import { getServerCached, invalidateServerCache } from "../shared/cache";
 
@@ -342,6 +343,10 @@ function extractPublicBusinessFields(after: Record<string, any>, businessId: str
   const chatEnabled = after.chatEnabled !== false;
   const aiEnabled = after.aiEnabled !== false;
   const tags = Array.isArray(after.tags) ? after.tags : [];
+  // Plan (lo replica el servidor en cada sucursal): marca "Hecho con MAAT" y nivel de marketplace.
+  const planLimits = limitsOf(after);
+  const brandingWatermark = planLimits.brandingWatermark;
+  const marketplaceLevel = planLimits.marketplace;
 
   return {
     name,
@@ -369,6 +374,8 @@ function extractPublicBusinessFields(after: Record<string, any>, businessId: str
     chatEnabled,
     aiEnabled,
     tags,
+    brandingWatermark,
+    marketplaceLevel,
   };
 }
 
@@ -531,6 +538,8 @@ export const onBusinessWritten = onDocumentWritten(
           ratingAverage,
           ratingCount,
           nameTokens,
+          brandingWatermark: afterFields.brandingWatermark,
+          marketplaceLevel: afterFields.marketplaceLevel,
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true }

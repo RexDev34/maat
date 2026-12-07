@@ -1,239 +1,148 @@
-import { db } from './firebase';
-import { collection, getCountFromServer, query, where } from 'firebase/firestore';
-import { getBusinessRawDoc } from './business';
-import { getCachedData, peekCachedData } from './cache';
+/**
+ * Cliente de planes para la web. NO define limites: todo sale de GET /api/plan, que calcula con
+ * @maat/plans en el servidor. Las validaciones de aqui solo sirven para avisar antes de intentar;
+ * quien bloquea es el servidor (reglas de Firestore y Cloud Functions).
+ */
+import {
+  createPlanView,
+  type BillingInterval,
+  type AddOns,
+  type MeteredLimitKey,
+  type PlanId,
+  type PlanStatus,
+  type PlanView,
+} from '@maat/plans';
+import { auth } from './firebase';
+import { getCachedData, invalidateCache } from './cache';
 
+/** Nombre legado en mayusculas que aun usan algunas pantallas. */
 export type PlanType = 'TRIAL' | 'FREE' | 'STARTER' | 'PRO' | 'ENTERPRISE';
 
-export const STRIPE_PLAN_PRICES: Record<'STARTER' | 'PRO' | 'ENTERPRISE', string> = {
-  STARTER: process.env.NEXT_PUBLIC_STRIPE_STARTER_PRICE_ID || 'price_1Ugwhh5OwJhTlNBlJJBKetke',
-  PRO: process.env.NEXT_PUBLIC_STRIPE_PRO_PRICE_ID || 'price_1Ugwhj5OwJhTlNBl4EfyJoZN',
-  ENTERPRISE: process.env.NEXT_PUBLIC_STRIPE_ENTERPRISE_PRICE_ID || 'price_1Ugwhm5OwJhTlNBlA8X5sGA1',
-};
+const PLAN_CACHE_MS = 60 * 1000;
+const cacheKey = (businessId: string) => `plan_status_${businessId}`;
 
-export interface PlanLimits {
-  businesses: number;
-  products: number;
-  services: number;
-  customers: number;
-  suppliers: number;
-  categories: number;
-  staff: number;
-  expenses: number;
-  aiChatEnabled: boolean;
-  adminCopilotEnabled: boolean;
-  customInstructionsAllowed: boolean;
-  monthlyAiReplies: number;
-  monthlyCopilotRequests: number;
-  maxActiveConversations: number;
-  maxKnowledgeEntries: number;
-  isUnlimited: boolean;
+export class PlanApiError extends Error {
+  constructor(public readonly status: number, message: string, public readonly code?: string) {
+    super(message);
+  }
 }
 
-export const PLAN_LIMITS: Record<PlanType, PlanLimits> = {
-  FREE: {
-    businesses: 1,
-    products: 20,
-    services: 5,
-    customers: 10,
-    suppliers: 10,
-    categories: 10,
-    staff: 1,
-    expenses: 30,
-    aiChatEnabled: true,
-    adminCopilotEnabled: true,
-    customInstructionsAllowed: false,
-    monthlyAiReplies: 100,
-    monthlyCopilotRequests: 50,
-    maxActiveConversations: 25,
-    maxKnowledgeEntries: 10,
-    isUnlimited: false,
-  },
-  STARTER: {
-    businesses: 1,
-    products: 200,
-    services: 50,
-    customers: 250,
-    suppliers: 50,
-    categories: 30,
-    staff: 2,
-    expenses: 200,
-    aiChatEnabled: true,
-    adminCopilotEnabled: true,
-    customInstructionsAllowed: false,
-    monthlyAiReplies: 500,
-    monthlyCopilotRequests: 200,
-    maxActiveConversations: 150,
-    maxKnowledgeEntries: 50,
-    isUnlimited: false,
-  },
-  PRO: {
-    businesses: 5,
-    products: Infinity,
-    services: Infinity,
-    customers: Infinity,
-    suppliers: Infinity,
-    categories: Infinity,
-    staff: 10,
-    expenses: Infinity,
-    aiChatEnabled: true,
-    adminCopilotEnabled: true,
-    customInstructionsAllowed: true,
-    monthlyAiReplies: 5000,
-    monthlyCopilotRequests: 2500,
-    maxActiveConversations: 2000,
-    maxKnowledgeEntries: 250,
-    isUnlimited: false,
-  },
-  TRIAL: {
-    businesses: 5,
-    products: Infinity,
-    services: Infinity,
-    customers: Infinity,
-    suppliers: Infinity,
-    categories: Infinity,
-    staff: 25,
-    expenses: Infinity,
-    aiChatEnabled: true,
-    adminCopilotEnabled: true,
-    customInstructionsAllowed: true,
-    monthlyAiReplies: 500,
-    monthlyCopilotRequests: 250,
-    maxActiveConversations: 150,
-    maxKnowledgeEntries: 50,
-    isUnlimited: false,
-  },
-  ENTERPRISE: {
-    businesses: Infinity,
-    products: Infinity,
-    services: Infinity,
-    customers: Infinity,
-    suppliers: Infinity,
-    categories: Infinity,
-    staff: Infinity,
-    expenses: Infinity,
-    aiChatEnabled: true,
-    adminCopilotEnabled: true,
-    customInstructionsAllowed: true,
-    monthlyAiReplies: 100000,
-    monthlyCopilotRequests: 50000,
-    maxActiveConversations: 100000,
-    maxKnowledgeEntries: 5000,
-    isUnlimited: true,
-  },
-};
-
-export interface SubscriptionInfo {
-  plan: PlanType;
-  status: string;
-  trialStartDate?: Date;
+async function authedFetch<T = Record<string, unknown>>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new PlanApiError(401, 'Inicia sesión para continuar.');
+  const res = await fetch(path, {
+    ...init,
+    headers: { ...(init.headers || {}), Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new PlanApiError(res.status, body?.error || 'Ocurrió un error. Intenta de nuevo.', body?.code);
+  return body as T;
 }
 
-function toDateSafe(val: any): Date | null {
-  if (!val) return null;
-  if (val instanceof Date) return val;
-  if (typeof val?.toDate === 'function') return val.toDate();
-  const parsed = new Date(val);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+export async function fetchPlanStatus(businessId: string, opts: { force?: boolean } = {}): Promise<PlanStatus> {
+  if (opts.force) invalidateCache(cacheKey(businessId));
+  return getCachedData(
+    cacheKey(businessId),
+    () => authedFetch<PlanStatus>(`/api/plan?businessId=${encodeURIComponent(businessId)}`),
+    PLAN_CACHE_MS
+  );
+}
+
+export function invalidatePlanStatus(businessId: string) {
+  invalidateCache(cacheKey(businessId));
+}
+
+export async function getPlanView(businessId: string): Promise<PlanView> {
+  return createPlanView(await fetchPlanStatus(businessId));
 }
 
 export const getActivePlan = async (businessId: string): Promise<PlanType> => {
   if (!businessId) return 'FREE';
-
   try {
-    const data = await getBusinessRawDoc(businessId);
-    if (!data) return 'FREE';
-
-    let plan = ((data.plan as string)?.toUpperCase() as PlanType) || 'FREE';
-    if ((plan as any) === 'FREEMIUM') plan = 'FREE';
-
-    if (plan === 'TRIAL') {
-      const trialStartDate = toDateSafe(data.trialStartDate) || toDateSafe(data.createdAt);
-      if (trialStartDate) {
-        const daysPassed =
-          (Date.now() - trialStartDate.getTime()) / (1000 * 3600 * 24);
-        if (daysPassed > 7) {
-          plan = 'FREE';
-        }
-      } else {
-        plan = 'FREE';
-      }
-    }
-
-    return PLAN_LIMITS[plan] ? plan : 'FREE';
+    const status = await fetchPlanStatus(businessId);
+    if (status.trial.active) return 'TRIAL';
+    return status.planId.toUpperCase() as PlanType;
   } catch (err) {
-    console.error('Error getting active plan', err);
+    console.error('No se pudo leer el plan', err);
     return 'FREE';
   }
 };
 
-export type ResourceType = 'products' | 'services' | 'customers' | 'staff';
+export type ResourceType = 'products' | 'services' | 'customers' | 'staff' | 'serviceOrders' | 'branches';
 
-const RESOURCE_CACHE_PREFIX: Record<ResourceType, string> = {
-  products: 'products_',
-  services: 'services_',
-  customers: 'customers_',
-  staff: 'employees_',
+const RESOURCE_LIMIT: Record<ResourceType, MeteredLimitKey> = {
+  products: 'catalogItems',
+  services: 'catalogItems',
+  customers: 'crmContacts',
+  staff: 'users',
+  serviceOrders: 'serviceOrdersPerMonth',
+  branches: 'branches',
 };
 
-export const canCreate = async (
-  businessId: string,
-  resourceType: ResourceType
-): Promise<boolean> => {
-  const plan = await getActivePlan(businessId);
-  const limits = PLAN_LIMITS[plan];
-
-  if (limits.isUnlimited || limits[resourceType] === Infinity) {
+/** Aviso previo (no bloquea por si mismo). Si no se puede consultar, deja que el servidor decida. */
+export const canCreate = async (businessId: string, resourceType: ResourceType): Promise<boolean> => {
+  try {
+    const view = createPlanView(await fetchPlanStatus(businessId, { force: true }));
+    return view.check(RESOURCE_LIMIT[resourceType]).allowed;
+  } catch (err) {
+    console.error(`No se pudo validar el limite de ${resourceType}`, err);
     return true;
   }
-
-  try {
-    const cachedCollection = peekCachedData<any[]>(
-      `${RESOURCE_CACHE_PREFIX[resourceType]}${businessId}`,
-      10 * 60 * 1000
-    );
-    if (Array.isArray(cachedCollection)) {
-      return cachedCollection.length < limits[resourceType];
-    }
-
-    const collectionName = resourceType === 'staff' ? 'employees' : resourceType;
-    const count = await getCachedData(
-      `count_${collectionName}_${businessId}`,
-      async () => {
-        const countQuery =
-          resourceType === 'staff'
-            ? query(collection(db, 'businessMembers'), where('businessId', '==', businessId))
-            : collection(db, `businesses/${businessId}/${collectionName}`);
-        const snapshot = await getCountFromServer(countQuery);
-        return snapshot.data().count;
-      },
-      2 * 60 * 1000
-    );
-
-    return count < limits[resourceType];
-  } catch (err) {
-    console.error(`Error checking limit for ${resourceType}`, err);
-    return false;
-  }
 };
 
-export const getPlanEntitlements = async (
-  businessId: string
-): Promise<{ plan: PlanType; limits: PlanLimits }> => {
-  const plan = await getActivePlan(businessId);
+/** Compatibilidad con el panel de IA: la cuota comercial es aiQueriesPerMonth. */
+export const getPlanEntitlements = async (businessId: string) => {
+  const status = await fetchPlanStatus(businessId);
+  const aiQueries = status.limits.aiQueriesPerMonth;
+  const monthly = aiQueries === -1 ? Infinity : aiQueries;
   return {
-    plan,
-    limits: PLAN_LIMITS[plan] || PLAN_LIMITS.FREE,
+    plan: (status.trial.active ? 'TRIAL' : status.planId.toUpperCase()) as PlanType,
+    limits: {
+      monthlyAiReplies: monthly,
+      monthlyCopilotRequests: monthly,
+      aiQueriesUsed: status.usage.aiQueries,
+      customInstructionsAllowed: status.planId === 'pro' || status.planId === 'enterprise',
+    },
   };
 };
+export type PlanLimits = Awaited<ReturnType<typeof getPlanEntitlements>>['limits'];
 
-/**
- * Direct client-side plan mutations are disabled by Firestore Security Rules.
- * Plan upgrades MUST flow through verified Stripe Checkout (/api/checkout) and
- * authenticated Stripe Webhooks (/api/webhooks/stripe).
- */
-export const upgradePlan = async (_businessId: string, _newPlan: PlanType): Promise<void> => {
-  throw new Error(
-    'Direct client-side plan upgrades are not permitted. Complete checkout via /api/checkout.'
-  );
-};
+// --- Acciones de cobro (solo dueno) ---------------------------------------------------------
+
+export async function startCheckout(businessId: string, planId: Exclude<PlanId, 'free'>, interval: BillingInterval, addOns: AddOns = {}) {
+  const { url } = await authedFetch<{ url: string }>('/api/billing/checkout', {
+    method: 'POST',
+    body: JSON.stringify({ businessId, planId, interval, addOns }),
+  });
+  return url as string;
+}
+
+export async function changeSubscription(businessId: string, planId: PlanId, opts: { interval?: BillingInterval; addOns?: AddOns } = {}) {
+  const res = await authedFetch('/api/billing/subscription', {
+    method: 'POST',
+    body: JSON.stringify({ businessId, planId, ...opts }),
+  });
+  invalidatePlanStatus(businessId);
+  return res as { ok: true; effective: 'now' | 'period_end'; effectiveAt?: string };
+}
+
+export async function openBillingPortal(businessId: string) {
+  const { url } = await authedFetch<{ url: string }>('/api/billing/portal', { method: 'POST', body: JSON.stringify({ businessId }) });
+  return url as string;
+}
+
+export async function startProTrial(businessId: string) {
+  const res = await authedFetch('/api/billing/trial', { method: 'POST', body: JSON.stringify({ businessId }) });
+  invalidatePlanStatus(businessId);
+  return res as { ok: true; trialEndsAt: string; days: number };
+}
+
+export async function getPrices() {
+  return getCachedData('billing_prices', () => authedFetch('/api/billing/prices'), 60 * 60 * 1000);
+}
+
+export async function createBranch(businessId: string, data: Record<string, unknown>) {
+  const res = await authedFetch('/api/branches', { method: 'POST', body: JSON.stringify({ businessId, ...data }) });
+  invalidatePlanStatus(businessId);
+  return res as { ok: true; businessId: string };
+}

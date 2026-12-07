@@ -1,5 +1,7 @@
 "use client";
 
+import { clampReportRange } from '@maat/plans';
+import { getPlanView } from '@/lib/subscriptions';
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getSalesByDateRange, Sale } from '@/lib/sales';
@@ -64,7 +66,18 @@ export default function ReportModal({ isOpen, onClose, businessId, businessName 
     setLoading(true);
     setReportData(null);
     try {
-      const { start, end } = calculateDates(period);
+      const requested = calculateDates(period);
+      // Historial segun el plan (reportHistoryDays): lo anterior se oculta, no se borra.
+      const view = await getPlanView(businessId).catch(() => null);
+      const { start, end, clipped } = view
+        ? clampReportRange(requested.start, requested.end, view.status.limits.reportHistoryDays)
+        : { ...requested, clipped: false };
+      if (clipped && view) {
+        void showAlert({
+          type: 'info',
+          message: `Tu plan ${view.planName} muestra los últimos ${view.status.limits.reportHistoryDays} días de historial. Mejora tu plan para ver más.`,
+        });
+      }
       const sales = await getSalesByDateRange(businessId, start, end);
       
       let cash = 0;

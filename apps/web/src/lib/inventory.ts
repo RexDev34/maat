@@ -160,6 +160,9 @@ export const NICHE_SCHEMAS: Record<string, NicheSchema> = {
 };
 
 export interface Product {
+  /** Excede el plan actual: visible pero en solo lectura (lo marca el servidor). */
+  overLimit?: boolean;
+  overLimitReason?: string;
   id?: string;
   name: string;
   description?: string;
