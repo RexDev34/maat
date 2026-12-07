@@ -99,3 +99,9 @@ env:
     value: "bpc_1Uk6pz5OwJhTlNBl2d5fOAvD"
     availability:
       - RUNTIME
+  # Web abierta para Free mientras la app movil no permita dar de alta catalogo y clientes.
+  - variable: NEXT_PUBLIC_FREE_WEB_ACCESS
+    value: "true"
+    availability:
+      - BUILD
+      - RUNTIME

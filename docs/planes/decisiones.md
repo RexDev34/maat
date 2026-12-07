@@ -60,5 +60,6 @@ choque entre esa especificacion, los skills `maat-rewards-*` y el codigo existen
 - **Mover colaboradores** entre sucursales del mismo negocio no consume un lugar del plan.
 - **Consultas de IA**: una respuesta que no se publica no consume cuota. La generacion del chat ocurre en el
   navegador (Firebase AI Logic): el servidor controla lo que se publica, no la llamada al modelo.
-- **Web en Free** (`NEXT_PUBLIC_FREE_WEB_ACCESS`): apagado por defecto (cumple la especificacion). Ojo: hoy
-  ninguna app movil permite dar de alta productos ni clientes.
+- **Web en Free** (`NEXT_PUBLIC_FREE_WEB_ACCESS=true` en `apphosting.yaml`, decision del dueno 2026-12-07): la web
+  queda abierta para Free porque ninguna app movil permite aun dar de alta productos ni clientes. Quitar la variable
+  para cumplir "Free solo app movil".
