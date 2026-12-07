@@ -11,3 +11,4 @@ fecha | tarea | que se hizo | decisiones | pendientes
 2026-12-07 | PLANES | Preparacion de produccion: indices fusionados, migracion CLI reparada con vista previa, trigger de Storage en us-east1, sin reintentos, guardas para negocios sin migrar, huecos de limites cerrados, dry-run de despliegue OK | web antes que reglas | decidir modo Stripe y web en Free; desplegar
 2026-12-07 | PLANES | Publicados indices y funciones en maat-business-platform (38 actualizadas, 15 nuevas) | web abierta para Free | ensayo y migracion, webhook, web, reglas; politica de limpieza us-east1
 2026-12-07 | PLANES | Migracion aplicada en produccion (1 negocio, prueba Pro, 0 en solo lectura) | - | webhook, web, reglas
+2026-12-07 | PLANES | Produccion en modo prueba: webhook, web y reglas publicados y verificados | webhook ignora negocios inexistentes | prueba manual, rotar clave sk_test, modo live, UI Agy, push/PR

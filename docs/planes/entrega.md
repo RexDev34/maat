@@ -121,7 +121,10 @@ el navegador y las reglas nuevas lo bloquean). Cada paso se hace desde la raiz d
 
 **Estado (2026-12-07):** pasos 1 (indices) y 2 (funciones: 38 actualizadas, 15 nuevas, ninguna eliminada)
 publicados desde la rama `feature/planes-entitlements`. Paso 3 (migracion) aplicado: 1 negocio con prueba de Pro, nada en solo lectura, sin errores ni
-repeticiones en los registros. Siguen: webhook, web y reglas.
+repeticiones en los registros.
+Pasos 4 a 6 hechos el 2026-12-07: webhook `we_1UkAYi5OwJhTlNBlMTSU0V6T` (sandbox), web publicada en App Hosting
+(precios y limites verificados; aviso real de Stripe entregado) y reglas de Firestore/Storage publicadas.
+Pendiente: paso 7 (prueba manual), rotar la clave de prueba de Stripe, modo live.
 Para quitar las funciones nuevas: `firebase functions:delete <nombre>`; para volver a las anteriores, desplegar desde `main`.
 
 **Marcha atras:** las reglas anteriores son las de `main` (identicas a las que hoy estan en produccion); la web se
