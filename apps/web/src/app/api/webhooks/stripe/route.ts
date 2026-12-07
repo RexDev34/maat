@@ -13,6 +13,8 @@ import { db } from '@/lib/server/tenant';
  */
 export const runtime = 'nodejs';
 
+const STALE_LOCK_MS = 5 * 60 * 1000;
+
 const HANDLED = new Set([
   'checkout.session.completed',
   'customer.subscription.created',
@@ -110,12 +112,21 @@ export async function POST(req: Request) {
       status: 'processing',
     });
   } catch (error) {
-    // ALREADY_EXISTS: entrega repetida (o en proceso) -> sin efecto.
-    if ((error as { code?: number }).code === 6) {
+    if ((error as { code?: number }).code !== 6) {
+      console.error('[stripe-webhook] no se pudo registrar el evento', error);
+      return NextResponse.json({ error: 'Error interno.' }, { status: 500 });
+    }
+    // ALREADY_EXISTS: entrega repetida -> sin efecto. Pero si quedo "processing" (el proceso se corto),
+    // se retoma pasado un margen; mientras tanto se pide a Stripe que reintente.
+    const existing = (await lockRef.get()).data();
+    if (existing?.status === 'processed') {
       return NextResponse.json({ received: true, duplicate: true });
     }
-    console.error('[stripe-webhook] no se pudo registrar el evento', error);
-    return NextResponse.json({ error: 'Error interno.' }, { status: 500 });
+    const startedAt = existing?.receivedAt?.toMillis?.() ?? 0;
+    if (Date.now() - startedAt < STALE_LOCK_MS) {
+      return NextResponse.json({ error: 'Evento en proceso.' }, { status: 409 });
+    }
+    await lockRef.set({ status: 'processing', receivedAt: FieldValue.serverTimestamp() }, { merge: true });
   }
 
   try {

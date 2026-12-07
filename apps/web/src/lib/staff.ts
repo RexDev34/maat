@@ -6,6 +6,7 @@ import {
   updateDoc,
   deleteDoc,
   setDoc,
+  writeBatch,
   getDoc,
   query,
   where,
@@ -137,15 +138,20 @@ export const transferEmployeeBranch = async (
   if (!snap.exists()) return;
   const data = snap.data();
 
-  await setDoc(newRef, {
-    ...data,
+  // Un solo lote: las reglas reconocen el movimiento y no consume un lugar adicional del plan.
+  const { overLimit: _o, overLimitReason: _r, overLimitAt: _a, ...profile } = data;
+  const batch = writeBatch(db);
+  batch.set(newRef, {
+    ...profile,
     businessId: newBusinessId,
     userId: employeeUid,
     status: data.status || 'active',
     createdAt: data.createdAt || serverTimestamp(),
     updatedAt: serverTimestamp(),
+    transferredFrom: oldBusinessId,
   });
-  await deleteDoc(oldRef);
+  batch.delete(oldRef);
+  await batch.commit();
 
   // Best-effort sync of user memberships cache (owner-scoped by rules for self-transfers)
   try {

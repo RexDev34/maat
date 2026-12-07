@@ -4,7 +4,7 @@ import { logger } from "firebase-functions/v2";
 import { db, Timestamp } from "../shared/firestore";
 import { adjustUsage, markOverLimit, type UsageCounter } from "./usage";
 import { USAGE_COUNTERS } from "./usage";
-import { businessRef, limitsOf, loadTenant, tenantIdOf, usageRef, type DocData } from "./tenant";
+import { businessRef, isPlanManaged, limitsOf, loadTenant, tenantIdOf, usageRef, type DocData } from "./tenant";
 
 /**
  * Contadores de uso por tenant. Las reglas de Firestore bloquean el registro N+1 en el caso normal;
@@ -71,6 +71,17 @@ export const plansOnMemberWritten = onDocumentWritten("businessMembers/{memberId
   const afterData = event.data?.after.data() as DocData | undefined;
   const [before, after] = await Promise.all([isCountedMember(beforeData), isCountedMember(afterData)]);
   if (before === after) return;
+  // Mover un colaborador entre sucursales (baja + alta en un mismo lote) no cambia el total de usuarios.
+  if (after && !beforeData && afterData?.transferredFrom) return;
+  if (!after && !afterData && beforeData) {
+    const moved = await db
+      .collection("businessMembers")
+      .where("userId", "==", beforeData.userId)
+      .where("transferredFrom", "==", beforeData.businessId)
+      .limit(1)
+      .get();
+    if (!moved.empty) return;
+  }
   const bid = String((afterData ?? beforeData)?.businessId);
   const result = await adjustUsage(bid, "users", after ? 1 : -1);
   if (after && result.exceeded && event.data?.after.exists) {
@@ -113,16 +124,19 @@ async function adjustStorage(objectName: string | undefined, sizeDelta: number) 
     return next;
   });
   const limitMB = limitsOf(tenant).storageMB;
-  const blocked = limitMB !== -1 && used >= limitMB * 1024 * 1024;
+  const blocked = isPlanManaged(tenant) && limitMB !== -1 && used >= limitMB * 1024 * 1024;
   if (Boolean(tenant.storageBlocked) !== blocked) {
     // El trigger de propagacion replica storageBlocked a las sucursales.
     await businessRef(tenantId).set({ storageBlocked: blocked }, { merge: true });
   }
 }
 
-export const plansOnStorageFinalized = onObjectFinalized((event) =>
+// Un trigger de Storage debe vivir en la misma region que el bucket (el de produccion esta en us-east1).
+const STORAGE_TRIGGER_OPTIONS = { region: "us-east1" };
+
+export const plansOnStorageFinalized = onObjectFinalized(STORAGE_TRIGGER_OPTIONS, (event) =>
   adjustStorage(event.data.name, Number(event.data.size) || 0)
 );
-export const plansOnStorageDeleted = onObjectDeleted((event) =>
+export const plansOnStorageDeleted = onObjectDeleted(STORAGE_TRIGGER_OPTIONS, (event) =>
   adjustStorage(event.data.name, -(Number(event.data.size) || 0))
 );

@@ -54,6 +54,14 @@ export function tenantIdOf(bid: string, data: DocData | undefined): string {
   return typeof t === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(t) ? t : bid;
 }
 
+/**
+ * true cuando el negocio ya esta bajo el sistema de planes (lo creo el servidor o paso la migracion).
+ * Los negocios heredados no se limitan hasta migrarlos (las reglas hacen lo mismo).
+ */
+export function isPlanManaged(data: DocData | undefined): boolean {
+  return Boolean(data?.effectiveLimits && typeof data.effectiveLimits === "object");
+}
+
 export function isRootBusiness(bid: string, data: DocData | undefined): boolean {
   return tenantIdOf(bid, data) === bid;
 }

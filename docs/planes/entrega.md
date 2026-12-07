@@ -95,13 +95,35 @@ pnpm --filter @maat/rules-tests test
 La segunda levanta los emuladores de Firestore y Storage (requiere JDK 21+; en esta Mac sirve el de Android Studio:
 `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"`) y necesita `pnpm --filter functions build`.
 
-## Orden de despliegue
+## Orden de despliegue (revisado el 2026-12-07)
 
-1. Secretos de App Hosting y variables de Stripe.
-2. `firebase deploy --only functions` (triggers de contadores y job diario).
-3. Migracion (dry-run, revisar, ejecutar).
-4. `firebase deploy --only firestore:rules,storage` (las reglas bloquean el alta de negocios por cliente).
-5. Web (App Hosting) y registrar el webhook de produccion con `--webhook-url`.
+El orden importa: la web va despues de las funciones y ANTES de las reglas (la web vieja crea negocios desde
+el navegador y las reglas nuevas lo bloquean). Cada paso se hace desde la raiz del repo salvo que se indique.
+
+0. **Decidir el modo de Stripe.** Hoy `apphosting.yaml` apunta al sandbox. Para cobrar de verdad:
+   `cd apps/web && STRIPE_SECRET_KEY=sk_live_... node scripts/setup-stripe-plans.mjs --live --write-apphosting`
+   y actualizar el secreto con `firebase apphosting:secrets:set STRIPE_SECRET_KEY`.
+1. Indices (incluye los 26 que ya existian en produccion):
+   `firebase deploy --only firestore:indexes --project maat-business-platform`
+2. Funciones (los negocios sin migrar no se limitan ni se modifican):
+   `firebase deploy --only functions --project maat-business-platform`
+3. Migracion. Requiere credenciales de administrador (`gcloud auth application-default login`). Primero el ensayo,
+   que imprime cuantos registros quedarian en solo lectura:
+   `pnpm --filter functions build`
+   `cd functions && node scripts/migrate-plans.cjs --project maat-business-platform --dry-run`
+   `cd functions && node scripts/migrate-plans.cjs --project maat-business-platform --bucket maat-business-platform.firebasestorage.app`
+4. Webhook de Stripe (guarda `STRIPE_WEBHOOK_SECRET` sin mostrarlo). Desde `apps/web`:
+   `STRIPE_SECRET_KEY=... node scripts/register-stripe-webhook.mjs --url https://maat-web--maat-business-platform.us-central1.hosted.app/api/webhooks/stripe`
+5. Web: `firebase deploy --only apphosting --project maat-business-platform`
+6. Reglas: `firebase deploy --only firestore:rules,storage --project maat-business-platform`
+7. Comprobar: registro de una cuenta nueva, "Mi plan", un pago de prueba, una venta desde la app Flutter y los
+   logs de `onBusinessPlanWritten` (no debe repetirse en bucle).
+
+**Marcha atras:** las reglas anteriores son las de `main` (identicas a las que hoy estan en produccion); la web se
+revierte desde App Hosting (rollout anterior). La migracion solo agrega campos: no borra ni cambia datos existentes.
+
+**Otros repos:** `~/Dev/Maat-Platform` y `~/Dev/Maat-Mobile/functions` apuntan al mismo proyecto de Firebase.
+Desplegar desde ellos sobrescribiria reglas o funciones.
 
 ## Pendientes para Agy (UI/UX)
 

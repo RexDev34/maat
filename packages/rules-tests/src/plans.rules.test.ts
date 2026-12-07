@@ -238,3 +238,63 @@ describe('Storage: cuota del plan', () => {
     await assertSucceeds(uploadBytes(ref(ok, `businesses/${BID}/products/p1.png`), new Uint8Array([1, 2, 3]), { contentType: 'image/png' }));
   });
 });
+
+describe('establecimiento excedente (tras bajar de plan)', () => {
+  beforeEach(async () => {
+    await seed({});
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), `businesses/${BID}`), { overLimit: true }, { merge: true })
+    );
+  });
+
+  it('no permite altas de catalogo, clientes ni ordenes', async () => {
+    await assertFails(setDoc(doc(owner(), `businesses/${BID}/products/n1`), { name: 'A', stock: 1 }));
+    await assertFails(setDoc(doc(owner(), `businesses/${BID}/services/s1`), { name: 'S' }));
+    await assertFails(setDoc(doc(cashier(), `businesses/${BID}/customers/c1`), { name: 'Ana' }));
+    await assertFails(setDoc(doc(cashier(), `businesses/${BID}/serviceOrders/o1`), { businessId: BID, status: 'RECIBIDO' }));
+    await assertFails(updateDoc(doc(owner(), `businesses/${BID}/products/p1`), { price: 1 }));
+  });
+
+  it('vender y cobrar sigue funcionando', async () => {
+    await assertSucceeds(setDoc(doc(cashier(), `businesses/${BID}/sales/v9`), { total: 10 }));
+    await assertSucceeds(updateDoc(doc(cashier(), `businesses/${BID}/products/p1`), { stock: 7 }));
+  });
+});
+
+describe('mover un colaborador entre sucursales', () => {
+  const OTHER = 'biz2';
+  const FOREIGN = 'ajeno';
+
+  beforeEach(async () => {
+    await seed({ limits: getEffectiveLimits('pro'), usage: { users: 10 } });
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, `businesses/${OTHER}`), { ownerId: OWNER, tenantId: BID, effectiveLimits: getEffectiveLimits('pro') });
+      await setDoc(doc(db, `businesses/${FOREIGN}`), { ownerId: OWNER, tenantId: FOREIGN, effectiveLimits: getEffectiveLimits('pro') });
+      await setDoc(doc(db, `businesses/${FOREIGN}/usage/current`), { users: 10 });
+    });
+  });
+
+  const move = (target: string, extra: Record<string, unknown> = {}, remove = true) => {
+    const db = owner();
+    const batch = writeBatch(db);
+    batch.set(doc(db, `businessMembers/${target}_${CASHIER}`), {
+      businessId: target, userId: CASHIER, role: 'CASHIER', status: 'active', transferredFrom: BID, ...extra,
+    });
+    if (remove) batch.delete(doc(db, `businessMembers/${BID}_${CASHIER}`));
+    return batch.commit();
+  };
+
+  it('funciona con el plan lleno porque no usa un lugar nuevo', async () => {
+    await assertSucceeds(move(OTHER));
+  });
+
+  it('no sirve para duplicar (sin borrar el origen)', async () => {
+    await assertFails(move(OTHER, {}, false));
+  });
+
+  it('no sirve para cambiar de rol ni para ir a otro tenant', async () => {
+    await assertFails(move(OTHER, { role: 'ADMIN' }));
+    await assertFails(move(FOREIGN));
+  });
+});

@@ -4,6 +4,10 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { usePlan } from '@/context/PlanContext';
 
+// Interruptor temporal: mientras la app movil no permita dar de alta catalogo y clientes, se puede dejar
+// la web abierta para Free con NEXT_PUBLIC_FREE_WEB_ACCESS=true (los limites del plan siguen aplicando).
+const FREE_WEB_ACCESS = process.env.NEXT_PUBLIC_FREE_WEB_ACCESS === 'true';
+
 /**
  * Free es solo app movil: en web muestra "Disponible desde Starter" con boton para mejorar.
  * /admin/plan siempre se permite para que el dueno pueda mejorar o activar la prueba.
@@ -11,7 +15,9 @@ import { usePlan } from '@/context/PlanContext';
 export function WebAccessGate({ children }: { children: React.ReactNode }) {
   const { status, loading } = usePlan();
   const pathname = usePathname();
-  if (loading || !status || status.limits.web || pathname?.startsWith('/admin/plan')) return <>{children}</>;
+  if (FREE_WEB_ACCESS || loading || !status || status.limits.web || pathname?.startsWith('/admin/plan')) {
+    return <>{children}</>;
+  }
   return (
     <div className="mx-auto mt-16 max-w-lg rounded-2xl border border-border bg-card p-8 text-center flex flex-col items-center gap-4">
       <h1 className="text-xl font-bold">Disponible desde Starter</h1>

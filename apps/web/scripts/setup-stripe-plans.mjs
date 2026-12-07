@@ -5,20 +5,18 @@
  * No archiva ni modifica precios existentes.
  *
  * Uso (modo prueba):
- *   STRIPE_SECRET_KEY=sk_test_... node scripts/setup-stripe-plans.mjs [--webhook-url https://.../api/webhooks/stripe]
+ *   STRIPE_SECRET_KEY=sk_test_... node scripts/setup-stripe-plans.mjs [--write-apphosting]
+ * El webhook se registra aparte con scripts/register-stripe-webhook.mjs.
  * Modo live requiere ademas --live.
  *
  * Imprime las variables STRIPE_PRICE_* para .env.local / secretos de App Hosting.
  * Los montos solo viven aqui (herramienta de alta) y en Stripe; la app los lee de Stripe.
  */
+import fs from 'node:fs';
 import Stripe from 'stripe';
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
-const option = (name) => {
-  const i = args.indexOf(name);
-  return i >= 0 ? args[i + 1] : undefined;
-};
 
 const key = (process.env.STRIPE_SECRET_KEY || '').trim();
 if (!/^sk_(test|live)_/.test(key)) {
@@ -128,30 +126,16 @@ for (const a of ADDONS) {
 env.STRIPE_TAX_RATE_IVA = await ensureIva();
 env.STRIPE_PORTAL_CONFIGURATION_ID = await ensurePortal();
 
-const webhookUrl = option('--webhook-url');
-if (webhookUrl) {
-  const endpoints = await stripe.webhookEndpoints.list({ limit: 100 });
-  const exists = endpoints.data.find((e) => e.url === webhookUrl);
-  if (exists) {
-    console.log(`Webhook ya existe (${exists.id}); su secreto se consulta en el Dashboard de Stripe.`);
-  } else {
-    const endpoint = await stripe.webhookEndpoints.create({
-      url: webhookUrl,
-      enabled_events: [
-        'checkout.session.completed',
-        'customer.subscription.created',
-        'customer.subscription.updated',
-        'customer.subscription.deleted',
-        'customer.subscription.trial_will_end',
-        'invoice.paid',
-        'invoice.payment_failed',
-      ],
-      metadata: { app: 'maat-platform' },
-    });
-    console.log(`Webhook creado (${endpoint.id}). Guarda su secreto como STRIPE_WEBHOOK_SECRET (solo se muestra una vez):`);
-    console.log(`STRIPE_WEBHOOK_SECRET=${endpoint.secret}`);
-  }
-}
-
 console.log('\n# Variables para .env.local / secretos de App Hosting');
 for (const [k, v] of Object.entries(env)) console.log(`${k}=${v}`);
+
+// --write-apphosting actualiza los price_id (no secretos) en apphosting.yaml.
+if (flag('--write-apphosting')) {
+  const file = new URL('../apphosting.yaml', import.meta.url);
+  let yaml = fs.readFileSync(file, 'utf8');
+  for (const [k, v] of Object.entries(env)) {
+    yaml = yaml.replace(new RegExp(`(  - variable: ${k}\\n    value: )"[^"]*"`), `$1"${v}"`);
+  }
+  fs.writeFileSync(file, yaml);
+  console.log('apphosting.yaml actualizado.');
+}

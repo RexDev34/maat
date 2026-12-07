@@ -7,7 +7,7 @@ import {
   usagePeriod,
   type NumericLimitKey,
 } from "../shared/plans";
-import { businessRef, limitsOf, planIdOf, tenantIdOf, toDate, usageRef, type DocData } from "./tenant";
+import { businessRef, isPlanManaged, limitsOf, planIdOf, tenantIdOf, toDate, usageRef, type DocData } from "./tenant";
 
 /** Contadores del documento businesses/{tenantId}/usage/current. */
 export const USAGE_COUNTERS = {
@@ -89,7 +89,7 @@ export async function adjustUsage(bid: string, counter: UsageCounter, delta: num
     const value = Math.max(0, counters[counter] + delta);
     const limit = limitsOf(tenant)[USAGE_COUNTERS[counter]];
     tx.set(ref, { ...patch, [counter]: value, tenantId, updatedAt: Timestamp.fromDate(now) }, { merge: true });
-    return { tenantId, value, limit, exceeded: delta > 0 && limit !== -1 && value > limit };
+    return { tenantId, value, limit, exceeded: delta > 0 && isPlanManaged(tenant) && limit !== -1 && value > limit };
   });
 }
 
@@ -106,7 +106,7 @@ export async function consumeQuota(bid: string, counter: UsageCounter, units = 1
     const key = USAGE_COUNTERS[counter];
     const limit = limitsOf(tenant)[key];
     const evaluation = evaluateLimit(limit, counters[counter], units);
-    if (!evaluation.allowed) {
+    if (!evaluation.allowed && isPlanManaged(tenant)) {
       return { blocked: true as const, tenantId, limit, planId: planIdOf(tenant), value: counters[counter] };
     }
     const value = counters[counter] + units;

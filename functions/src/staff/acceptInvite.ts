@@ -5,7 +5,7 @@ import { verifyAuthenticated } from "../security/authorization";
 import { invalidArgumentError, notFoundError, failedPreconditionError, resourceExhaustedError } from "../shared/errors";
 import { evaluateLimit, limitReachedMessage } from "../shared/plans";
 import { currentUsage } from "../plans/usage";
-import { limitsOf, loadTenant, planIdOf, usageRef } from "../plans/tenant";
+import { isPlanManaged, limitsOf, loadTenant, planIdOf, usageRef } from "../plans/tenant";
 
 export interface AcceptInviteRequest {
   code: string;
@@ -87,7 +87,7 @@ export const acceptInvite = onCall(
     // Limite de usuarios del plan y roles permitidos (Starter: solo cajero; Pro+: roles personalizados)
     const { tenantId, data: tenant } = await loadTenant(businessId);
     const limits = limitsOf(tenant);
-    if (!limits.customRoles && String(role).toUpperCase() !== "CASHIER") {
+    if (isPlanManaged(tenant) && !limits.customRoles && String(role).toUpperCase() !== "CASHIER") {
       failedPreconditionError("Tu plan solo permite agregar colaboradores con rol de cajero. Los roles personalizados están disponibles desde Pro.", {
         code: "PLAN_FEATURE_LOCKED",
         feature: "roles.custom",
@@ -95,7 +95,7 @@ export const acceptInvite = onCall(
     }
     const usageSnap = await usageRef(tenantId).get();
     const { counters } = currentUsage(usageSnap.data() ?? {}, tenant, new Date());
-    if (!evaluateLimit(limits.users, Math.max(1, counters.users)).allowed) {
+    if (isPlanManaged(tenant) && !evaluateLimit(limits.users, Math.max(1, counters.users)).allowed) {
       resourceExhaustedError(limitReachedMessage("users", planIdOf(tenant), limits.users), {
         code: "PLAN_LIMIT_REACHED",
         limitKey: "users",

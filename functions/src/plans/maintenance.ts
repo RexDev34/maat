@@ -9,6 +9,7 @@ import {
   type TrialNotice,
 } from "../shared/plans";
 import { reconcileOverLimit } from "./overLimit";
+import { mirrorPlanToBranches } from "./propagation";
 import { currentUsage } from "./usage";
 import { toDate, type DocData } from "./tenant";
 
@@ -131,6 +132,7 @@ export async function rollUsagePeriods(now: Date): Promise<number> {
 export async function processPendingReconciles(): Promise<number> {
   const snap = await db.collection("businesses").where("needsOverLimitReconcile", "==", true).limit(50).get();
   for (const doc of snap.docs) {
+    await mirrorPlanToBranches(doc.id, doc.data() as DocData);
     await reconcileOverLimit(doc.id);
     await doc.ref.set({ needsOverLimitReconcile: false }, { merge: true });
   }

@@ -9,8 +9,8 @@ import {
   type LimitOverrides,
   type PlanId,
 } from "../shared/plans";
-import { reconcileOverLimit } from "./overLimit";
-import { toDate, type DocData } from "./tenant";
+import { previewOverLimit, reconcileOverLimit, type OverLimitImpact } from "./overLimit";
+import { branchIdsOf, limitsOf, toDate, type DocData } from "./tenant";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PAID_STATUSES = new Set(["active", "trialing", "past_due"]);
@@ -24,6 +24,10 @@ export interface MigrationAction {
   subscriptionStatus: string;
   startTrial: boolean;
   review?: string;
+  /** Solo en --dry-run: registros que quedarian en solo lectura al aplicar el plan. */
+  readOnly?: OverLimitImpact;
+  /** Solo en --dry-run para pruebas de Pro: registros en solo lectura cuando termine (Free). */
+  readOnlyAfterTrial?: OverLimitImpact;
 }
 
 export interface MigrationReport {
@@ -51,7 +55,15 @@ function createdMs(doc: QueryDocumentSnapshot): number {
  *   uso la prueba (marca users/{uid}.trialUsed).
  * - Nunca borra datos. Lo que exceda queda overLimit (reconcileOverLimit).
  */
-export async function migratePlans(db: Firestore, opts: { dryRun: boolean; now?: Date }): Promise<MigrationReport> {
+export async function migratePlans(
+  db: Firestore,
+  opts: {
+    dryRun: boolean;
+    now?: Date;
+    /** Bytes que ya ocupa en Storage la carpeta businesses/{bid}/ (lo provee el CLI). */
+    measureStorage?: (businessId: string) => Promise<number>;
+  }
+): Promise<MigrationReport> {
   const now = opts.now ?? new Date();
   const report: MigrationReport = { actions: [], skipped: [], reviews: [] };
   const snap = await db.collection("businesses").get();
@@ -125,8 +137,18 @@ export async function migratePlans(db: Firestore, opts: { dryRun: boolean; now?:
       }
 
       if (review) report.reviews.push({ businessId: doc.id, reason: review });
-      report.actions.push({ businessId: doc.id, ownerId, role: "tenant", tenantId: doc.id, planId, subscriptionStatus: status, startTrial, review });
-      if (opts.dryRun) continue;
+      const action: MigrationAction = { businessId: doc.id, ownerId, role: "tenant", tenantId: doc.id, planId, subscriptionStatus: status, startTrial, review };
+      report.actions.push(action);
+      if (opts.dryRun) {
+        // Sucursales que quedaran bajo este tenant (aun no escritas).
+        const branchIds = [doc.id, ...(doc.id === mainRoot.id ? docs.filter((d) => !roots.has(d.id)).map((d) => d.id) : [])];
+        const limits = getEffectiveLimits(planId, data.addOns as AddOns, data.limitOverrides as LimitOverrides);
+        action.readOnly = await previewOverLimit(doc.id, ownerId, branchIds, limits);
+        if (status === "trialing") {
+          action.readOnlyAfterTrial = await previewOverLimit(doc.id, ownerId, branchIds, getEffectiveLimits("free"));
+        }
+        continue;
+      }
 
       const patch: DocData = {
         tenantId: doc.id,
@@ -154,7 +176,16 @@ export async function migratePlans(db: Firestore, opts: { dryRun: boolean; now?:
   }
 
   if (!opts.dryRun) {
-    for (const tenantId of touchedTenants) await reconcileOverLimit(tenantId);
+    for (const tenantId of touchedTenants) {
+      await reconcileOverLimit(tenantId);
+      if (!opts.measureStorage) continue;
+      let bytes = 0;
+      for (const bid of await branchIdsOf(tenantId)) bytes += await opts.measureStorage(bid);
+      const ref = db.collection("businesses").doc(tenantId);
+      const limitMB = limitsOf((await ref.get()).data() as DocData).storageMB;
+      await ref.collection("usage").doc("current").set({ storageBytes: bytes }, { merge: true });
+      await ref.set({ storageBlocked: limitMB !== -1 && bytes >= limitMB * 1024 * 1024 }, { merge: true });
+    }
   }
   return report;
 }

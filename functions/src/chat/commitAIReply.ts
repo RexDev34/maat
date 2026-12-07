@@ -18,6 +18,7 @@ import { recordAIUsageMetrics } from "../shared/usage";
 import { verifyConversationAccess } from "../security/ownership";
 import { enforceRateLimit } from "../security/rateLimits";
 import { enforceAIEntitlementQuota } from "../security/entitlements";
+import { adjustUsage } from "../plans/usage";
 import {
   requireNonEmptyString,
   validateMessageContent,
@@ -350,6 +351,11 @@ export const commitAIReply = onCall(
             })
           : Promise.resolve(),
       ]);
+    }
+
+    // La consulta se reservo antes de la transaccion; si no se guardo nada nuevo, se devuelve.
+    if (!committedNew) {
+      await adjustUsage(businessId, "aiQueries", -1).catch(() => undefined);
     }
 
     return txResult;

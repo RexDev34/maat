@@ -55,3 +55,10 @@ choque entre esa especificacion, los skills `maat-rewards-*` y el codigo existen
   puede tener una cuenta: Free 1, Starter 1, Pro 3, Enterprise 10 (+1 por add-on de sucursal en Pro/Enterprise).
   Se valida en onboarding (una cuenta = un negocio principal), en `POST /api/branches` (cuenta real de
   establecimientos), en reglas (el cliente no crea negocios) y al bajar de plan (los excedentes quedan en solo lectura).
+- **Negocios sin migrar** no se limitan (reglas, contadores, IA e invitaciones) hasta pasar la migracion.
+- **Establecimiento excedente**: solo lectura para catalogo, clientes y ordenes nuevas; vender y cobrar siguen.
+- **Mover colaboradores** entre sucursales del mismo negocio no consume un lugar del plan.
+- **Consultas de IA**: una respuesta que no se publica no consume cuota. La generacion del chat ocurre en el
+  navegador (Firebase AI Logic): el servidor controla lo que se publica, no la llamada al modelo.
+- **Web en Free** (`NEXT_PUBLIC_FREE_WEB_ACCESS`): apagado por defecto (cumple la especificacion). Ojo: hoy
+  ninguna app movil permite dar de alta productos ni clientes.

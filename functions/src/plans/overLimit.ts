@@ -1,7 +1,7 @@
 import type { DocumentReference, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import { logger } from "firebase-functions/v2";
 import { db, FieldValue, Timestamp } from "../shared/firestore";
-import { selectOverLimit, type LimitedRecord, type NumericLimitKey } from "../shared/plans";
+import { selectOverLimit, type Entitlements, type LimitedRecord, type NumericLimitKey } from "../shared/plans";
 import { branchIdsOf, businessRef, limitsOf, toDate, usageRef, type DocData } from "./tenant";
 
 interface Candidate extends LimitedRecord {
@@ -41,19 +41,16 @@ async function applyFlags(candidates: Candidate[], limit: number, reason: Numeri
   return changed;
 }
 
-/**
- * Recalcula que registros del tenant quedan en solo lectura segun sus limites actuales y deja los
- * contadores de uso alineados con la realidad. Nunca borra nada. Dueno y sucursal principal protegidos.
- */
-export async function reconcileOverLimit(tenantId: string): Promise<Record<string, number>> {
-  const rootSnap = await businessRef(tenantId).get();
-  if (!rootSnap.exists) return {};
-  const tenant = (rootSnap.data() ?? {}) as DocData;
-  const limits = limitsOf(tenant);
-  const ownerId = typeof tenant.ownerId === "string" ? tenant.ownerId : "";
-  const branchIds = await branchIdsOf(tenantId);
+interface TenantRecords {
+  branches: Candidate[];
+  catalog: Candidate[];
+  customers: Candidate[];
+  /** Miembros activos que no son el dueno. */
+  members: Candidate[];
+}
 
-  // Sucursales
+/** Lee todo lo que cuenta contra los limites del tenant (sin escribir nada). */
+async function loadTenantRecords(tenantId: string, ownerId: string, branchIds: string[]): Promise<TenantRecords> {
   const branchDocs = await Promise.all(branchIds.map((id) => businessRef(id).get()));
   const branches: Candidate[] = branchDocs
     .filter((d) => d.exists)
@@ -84,30 +81,72 @@ export async function reconcileOverLimit(tenantId: string): Promise<Record<strin
     snap.docs.forEach((d) => {
       const data = d.data();
       const isOwner = data.userId === ownerId || String(data.role || "").toUpperCase() === "OWNER";
-      members.push(candidateOf(d, isOwner));
+      if (!isOwner) members.push(candidateOf(d));
     });
   }
-  // El dueno cuenta una sola vez aunque tenga membresia en varias sucursales.
-  const nonOwnerMembers = members.filter((m) => !m.protected);
+  return { branches, catalog, customers, members };
+}
+
+/** El dueno cuenta una sola vez, aunque tenga membresia en varias sucursales, y siempre esta protegido. */
+function withOwnerSeat(tenantId: string, members: Candidate[]): Candidate[] {
+  return [...members, { id: "owner", ref: businessRef(tenantId), createdAt: 0, protected: true, overLimit: false }];
+}
+
+export interface OverLimitImpact {
+  branches: number;
+  catalogItems: number;
+  crmContacts: number;
+  users: number;
+}
+
+/** Cuantos registros quedarian en solo lectura con esos limites. No escribe (usado por la migracion --dry-run). */
+export async function previewOverLimit(
+  tenantId: string,
+  ownerId: string,
+  branchIds: string[],
+  limits: Entitlements
+): Promise<OverLimitImpact> {
+  const records = await loadTenantRecords(tenantId, ownerId, branchIds);
+  const count = (c: Candidate[], limit: number) => selectOverLimit(c, limit).overLimit.length;
+  return {
+    branches: count(records.branches, limits.branches),
+    catalogItems: count(records.catalog, limits.catalogItems),
+    crmContacts: count(records.customers, limits.crmContacts),
+    users: count(withOwnerSeat(tenantId, records.members), limits.users),
+  };
+}
+
+/**
+ * Recalcula que registros del tenant quedan en solo lectura segun sus limites actuales y deja los
+ * contadores de uso alineados con la realidad. Nunca borra nada. Dueno y sucursal principal protegidos.
+ */
+export async function reconcileOverLimit(tenantId: string): Promise<Record<string, number>> {
+  const rootSnap = await businessRef(tenantId).get();
+  if (!rootSnap.exists) return {};
+  const tenant = (rootSnap.data() ?? {}) as DocData;
+  const limits = limitsOf(tenant);
+  const ownerId = typeof tenant.ownerId === "string" ? tenant.ownerId : "";
+  const { branches, catalog, customers, members } = await loadTenantRecords(tenantId, ownerId, await branchIdsOf(tenantId));
 
   const changed = {
     branches: await applyFlags(branches, limits.branches, "branches"),
     catalogItems: await applyFlags(catalog, limits.catalogItems, "catalogItems"),
     crmContacts: await applyFlags(customers, limits.crmContacts, "crmContacts"),
-    users: await applyFlags(
-      [...nonOwnerMembers, { id: "owner", ref: businessRef(tenantId), createdAt: 0, protected: true, overLimit: false }],
-      limits.users,
-      "users"
-    ),
+    users: await applyFlags(withOwnerSeat(tenantId, members), limits.users, "users"),
   };
+
+  const openShifts = await Promise.all(
+    branches.map((b) => b.ref.collection("cashShifts").where("status", "==", "OPEN").count().get())
+  );
 
   await usageRef(tenantId).set(
     {
+      activeDevices: openShifts.reduce((n, snap) => n + snap.data().count, 0),
       tenantId,
       branches: branches.length,
       catalogItems: catalog.length,
       crmContacts: customers.length,
-      users: nonOwnerMembers.length + 1,
+      users: members.length + 1,
       reconciledAt: Timestamp.now(),
     },
     { merge: true }

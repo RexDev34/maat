@@ -294,6 +294,26 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'updatedAt']);
     }
 
+    // A branch that exceeds the plan (after a downgrade) is read-only: no new catalog, customers or
+    // service orders there. Sales, payments and closing existing orders keep working.
+    function branchActive(bid) {
+      return bizData(bid).get('overLimit', false) != true;
+    }
+
+    // Moving a collaborator between branches of the same tenant (delete + create in one batch)
+    // does not use an extra seat. Same role, source seat not read-only, caller admin of the source.
+    function isSeatTransfer(data) {
+      return data.get('transferredFrom', '') != '' &&
+        data.transferredFrom != data.businessId &&
+        exists(topLevelMemberPath(data.transferredFrom, data.userId)) &&
+        !existsAfter(topLevelMemberPath(data.transferredFrom, data.userId)) &&
+        get(topLevelMemberPath(data.transferredFrom, data.userId)).data.status == 'active' &&
+        get(topLevelMemberPath(data.transferredFrom, data.userId)).data.get('overLimit', false) != true &&
+        get(topLevelMemberPath(data.transferredFrom, data.userId)).data.role == data.role &&
+        tenantIdOf(data.transferredFrom) == tenantIdOf(data.businessId) &&
+        isAdminOrOwner(data.transferredFrom);
+    }
+
     function memberRoleAllowed(bid, role) {
       return canUseFeatureFlag(bid, 'customRoles') || role.upper() in ['OWNER', 'CASHIER'];
     }
@@ -443,6 +463,7 @@ service cloud.firestore {
           isBusinessOwner(request.resource.data.businessId)) &&
         (request.resource.data.role.upper() == 'OWNER' ||
           request.resource.data.status != 'active' ||
+          isSeatTransfer(request.resource.data) ||
           (withinLimit(request.resource.data.businessId, 'users', 'users') &&
            memberRoleAllowed(request.resource.data.businessId, request.resource.data.role)));
       allow update: if isAuthenticated() &&
@@ -588,12 +609,14 @@ service cloud.firestore {
       match /products/{productId} {
         allow read: if isMember(bid);
         allow create: if isStaff(bid) &&
+          branchActive(bid) &&
           noOverLimitOnCreate(request.resource.data) &&
           withinLimit(bid, 'catalogItems', 'catalogItems') &&
           validPhotos(bid, request.resource.data);
         // Stock changes from a POS sale are never limited (any member, even over-limit records).
         allow update: if (isMember(bid) && isStockOnlyUpdate()) ||
-          (isStaff(bid) && !isOverLimit() && noOverLimitChange() && validPhotos(bid, request.resource.data));
+          (isStaff(bid) && !isOverLimit() && branchActive(bid) && noOverLimitChange() &&
+            validPhotos(bid, request.resource.data));
         allow delete: if isStaff(bid);
       }
 
@@ -607,10 +630,11 @@ service cloud.firestore {
       match /services/{serviceId} {
         allow read: if isMember(bid) || (resource.data.isPublic == true);
         allow create: if isStaff(bid) &&
+          branchActive(bid) &&
           noOverLimitOnCreate(request.resource.data) &&
           withinLimit(bid, 'catalogItems', 'catalogItems') &&
           validPhotos(bid, request.resource.data);
-        allow update: if isStaff(bid) && !isOverLimit() && noOverLimitChange() &&
+        allow update: if isStaff(bid) && !isOverLimit() && branchActive(bid) && noOverLimitChange() &&
           validPhotos(bid, request.resource.data);
         allow delete: if isStaff(bid);
       }
@@ -646,6 +670,7 @@ service cloud.firestore {
       match /customers/{customerId} {
         allow read: if isMember(bid);
         allow create: if isMember(bid) &&
+          branchActive(bid) &&
           noOverLimitOnCreate(request.resource.data) &&
           withinLimit(bid, 'crmContacts', 'crmContacts');
         // Over-limit customers stay read-only except credit/payment bookkeeping (never limited).
@@ -662,6 +687,7 @@ service cloud.firestore {
         allow create: if isMember(bid) &&
           request.resource.data.businessId == bid &&
           (!('linkedUserId' in request.resource.data) || request.resource.data.linkedUserId == null) &&
+          branchActive(bid) &&
           withinMonthlyLimit(bid, 'serviceOrdersPerMonth', 'serviceOrders');
         allow update: if isMember(bid) &&
           request.resource.data.businessId == bid &&

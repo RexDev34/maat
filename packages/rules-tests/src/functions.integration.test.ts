@@ -181,6 +181,15 @@ describe('job diario', () => {
   });
 });
 
+describe('negocios aun sin migrar no se limitan', () => {
+  it('ni los contadores marcan exceso ni la IA se bloquea', async () => {
+    await db.doc('businesses/viejo').set({ ownerId: 'u', plan: 'FREE' });
+    await db.doc('businesses/viejo/usage/current').set({ catalogItems: 500 });
+    expect((await usage.adjustUsage('viejo', 'catalogItems', 1)).exceeded).toBe(false);
+    for (let i = 0; i < 12; i++) await usage.consumeQuota('viejo', 'aiQueries');
+  });
+});
+
 describe('migracion idempotente', () => {
   it('agrupa sucursales, da una sola prueba por cuenta y no borra nada', async () => {
     const recent = new Date(Date.now() - 3 * DAY);
@@ -209,6 +218,26 @@ describe('migracion idempotente', () => {
     expect(second.actions.filter((x) => x.startTrial)).toHaveLength(0);
     expect(await snapshot()).toEqual(afterFirst);
     expect((await db.collection('businesses').get()).size).toBe(4);
+  });
+
+  it('dry-run anticipa lo que quedaria en solo lectura', async () => {
+    await db.doc('businesses/gr').set({ ownerId: 'ug', plan: 'FREE', createdAt: new Date(2025, 0, 1) });
+    const batch = db.batch();
+    for (let i = 0; i < 105; i++) batch.set(db.doc(`businesses/gr/products/p${i}`), { createdAt: new Date(2025, 0, 1, 0, i) });
+    batch.set(db.doc('businessMembers/gr_emp'), { businessId: 'gr', userId: 'emp', role: 'CASHIER', status: 'active' });
+    await batch.commit();
+    const report = await migration.migratePlans(db, { dryRun: true });
+    expect(report.actions[0]?.readOnly).toEqual({ branches: 0, catalogItems: 5, crmContacts: 0, users: 1 });
+    expect((await db.doc('businesses/gr/products/p104').get()).data()?.overLimit).toBeUndefined();
+  });
+
+  it('mide el almacenamiento y las cajas abiertas al migrar', async () => {
+    await db.doc('businesses/al').set({ ownerId: 'ua', plan: 'FREE', createdAt: new Date(2025, 0, 1) });
+    await db.doc('businesses/al/cashShifts/s1').set({ status: 'OPEN' });
+    await migration.migratePlans(db, { dryRun: false, measureStorage: async () => 300 * 1024 * 1024 });
+    const usageDoc = (await db.doc('businesses/al/usage/current').get()).data();
+    expect(usageDoc).toMatchObject({ storageBytes: 300 * 1024 * 1024, activeDevices: 1 });
+    expect((await db.doc('businesses/al').get()).data()?.storageBlocked).toBe(true);
   });
 
   it('dry-run no escribe', async () => {
