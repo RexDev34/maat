@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // Manual check of the redactor against the golden set (spec section 8).
-// Calls the real model, so it needs GEMINI_API_KEY (or GOOGLE_AI_API_KEY) in the env.
+// Calls the real model. With GEMINI_API_KEY (or GOOGLE_AI_API_KEY) it uses the
+// Developer API; without a key it uses Vertex AI through your gcloud session
+// (same path as production Cloud Functions):
 //
+//   gcloud auth application-default login   # once
 //   pnpm --filter functions build
-//   GEMINI_API_KEY=... node functions/scripts/golden-run.mjs [caseId ...]
+//   node functions/scripts/golden-run.mjs [caseId ...]
 //
 // Writes functions/test/fixtures/golden-output.md for human review.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -15,8 +18,15 @@ const fixturesDir = join(here, "..", "test", "fixtures");
 const { redactReply, REDACTION_MODEL } = await import(join(here, "..", "lib", "chat", "replyRedactor.js"));
 
 if (!(process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY)) {
-  console.error("Falta GEMINI_API_KEY (o GOOGLE_AI_API_KEY). No se llamó al modelo.");
-  process.exit(1);
+  const { resolveVertexAccessToken } = await import(join(here, "..", "lib", "shared", "gemini.js"));
+  const auth = await resolveVertexAccessToken();
+  if (!auth) {
+    console.error(
+      "Sin GEMINI_API_KEY y sin sesion de gcloud. Corre: gcloud auth application-default login. No se llamo al modelo."
+    );
+    process.exit(1);
+  }
+  console.log(`Usando Vertex AI (proyecto ${auth.projectId}) con tu sesion de gcloud.`);
 }
 
 const golden = JSON.parse(readFileSync(join(fixturesDir, "golden-conversations.json"), "utf8"));
