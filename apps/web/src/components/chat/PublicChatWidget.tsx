@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   createCustomerConversation,
@@ -27,7 +27,7 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
   const [nameSubmitted, setNameSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isBotTyping, setIsBotTyping] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
 
   // Cargar sesión previa del almacenamiento local
   useEffect(() => {
@@ -54,15 +54,19 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
       (msgs) => {
         setMessages(msgs);
         setIsBotTyping(false);
-        setTimeout(() => {
-          messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-        }, 100);
       },
       (err) => console.warn("Error subscribing to chat:", err)
     );
 
     return () => unsubscribe();
   }, [isOpen, businessId, conversationId]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [isOpen, conversationId, messages.length, isBotTyping]);
 
   const handleStartChat = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,7 +160,7 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
             </div>
 
             {/* Chat Body */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+            <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
               {!nameSubmitted ? (
                 <div className="h-full flex flex-col justify-center items-center text-center p-4 space-y-4">
                   <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-2xl text-primary">
@@ -265,7 +269,6 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
                     </div>
                   )}
 
-                  <div ref={messagesEndRef} />
                 </>
               )}
             </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AdminCopilotMessage,
   AIConversation,
@@ -37,6 +37,7 @@ export function AdminCopilotPanel({
   const [runningAction, setRunningAction] = useState<string | null>(null);
   const [customPrompt, setCustomPrompt] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
 
   const sessionId = conversation
     ? `copilot_${conversation.id}_${adminId}`
@@ -71,6 +72,12 @@ export function AdminCopilotPanel({
       active = false;
     };
   }, [businessId, sessionId, t]);
+
+  useLayoutEffect(() => {
+    const el = messagesContainerRef.current;
+    if (!el || loadingHistory) return;
+    el.scrollTop = el.scrollHeight;
+  }, [sessionId, loadingHistory, copilotMessages.length]);
 
   const handleRunAction = async (
     actionType: "summary" | "suggest_response" | "analyze_request" | "custom_prompt",
@@ -216,7 +223,7 @@ export function AdminCopilotPanel({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+      <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
         {loadingHistory ? (
           <div className="py-8 text-center text-xs text-text-secondary">
             {t("chat.loadingCopilotSession")}

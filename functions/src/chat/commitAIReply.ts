@@ -261,7 +261,7 @@ export const commitAIReply = onCall(
           senderType: "SYSTEM",
           content: `Asistencia humana solicitada: ${convUpdates.handoffReason}`,
           contentType: "system_event",
-          createdAt: now,
+          createdAt: new Date(now.getTime() + 1),
           status: "sent",
           metadata: {
             requestId: `${requestId}_handoff`,

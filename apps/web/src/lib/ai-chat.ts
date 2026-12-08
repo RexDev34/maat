@@ -319,14 +319,27 @@ export function subscribeToConversationMessages(
     db,
     `businesses/${businessId}/conversations/${conversationId}/messages`
   );
-  const q = query(coll, orderBy("createdAt", "asc"), limit(60));
+  const q = query(coll, orderBy("createdAt", "desc"), limit(100));
+
+  const senderOrder: Record<string, number> = {
+    CUSTOMER: 0,
+    AI: 1,
+    ADMIN: 2,
+    SYSTEM: 3,
+  };
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const msgs: AIMessage[] = snapshot.docs.map((d) => {
+      const entries = snapshot.docs.map((d) => {
         const data = d.data();
-        return {
+        const createdAtDate = normalizeTimestamp(data.createdAt);
+        const createdAtMs = createdAtDate.getTime();
+        const atMs =
+          typeof data.at === "number" && Number.isFinite(data.at)
+            ? data.at
+            : null;
+        const msg: AIMessage = {
           id: d.id,
           conversationId,
           businessId,
@@ -335,7 +348,7 @@ export function subscribeToConversationMessages(
           senderType: data.senderType || "CUSTOMER",
           content: data.content || data.text || "",
           contentType: data.contentType || "text",
-          createdAt: normalizeTimestamp(data.createdAt),
+          createdAt: atMs !== null ? new Date(atMs) : createdAtDate,
           status: data.status || "sent",
           metadata: {
             ...(data.metadata || {}),
@@ -346,8 +359,21 @@ export function subscribeToConversationMessages(
           replyTo: data.replyTo || null,
           requestId: data.requestId || d.id,
         };
+        return { msg, createdAtMs, atMs };
       });
-      onUpdate(msgs);
+
+      entries.sort((a, b) => {
+        if (a.createdAtMs !== b.createdAtMs) return a.createdAtMs - b.createdAtMs;
+        const aTime = a.atMs ?? a.createdAtMs;
+        const bTime = b.atMs ?? b.createdAtMs;
+        if (aTime !== bTime) return aTime - bTime;
+        const rankDiff =
+          (senderOrder[a.msg.senderType] ?? 9) - (senderOrder[b.msg.senderType] ?? 9);
+        if (rankDiff !== 0) return rankDiff;
+        return a.msg.id.localeCompare(b.msg.id);
+      });
+
+      onUpdate(entries.map((entry) => entry.msg));
     },
     (err) => {
       console.error("Error subscribing to messages:", err);
@@ -1816,7 +1842,7 @@ export async function executePrivateAdminCopilotAction(params: {
     );
 
     finalAdminMessage = { ...finalAdminMessage, createdAt: now };
-    finalCopilotMessage = { ...finalCopilotMessage, createdAt: now };
+    finalCopilotMessage = { ...finalCopilotMessage, createdAt: new Date(now.getTime() + 1) };
 
     await Promise.all([
       setDoc(doc(msgsColl, adminMsgId), finalAdminMessage),

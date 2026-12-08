@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useTranslation } from "@/context/LanguageContext";
@@ -144,7 +144,9 @@ export default function AdminChatSupportPage() {
   const [newInitialMessage, setNewInitialMessage] = useState("");
   const [creatingConv, setCreatingConv] = useState(false);
 
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+  const messagesContentRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
   const requestedConversationIdRef = useRef<string | null>(null);
   const lastAdminTypingSentRef = useRef<number>(0);
   const adminTypingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -288,9 +290,43 @@ export default function AdminChatSupportPage() {
     return () => unsub();
   }, [businessId, selectedConversationId]);
 
+  const lastMessageId = messages.length > 0 ? messages[messages.length - 1]?.id : null;
+
+  // Reset stick-to-bottom whenever switching conversations
+  useLayoutEffect(() => {
+    stickToBottomRef.current = true;
+  }, [selectedConversationId]);
+
+  // Snap instantaneously to the latest message before paint (no top-to-bottom scroll animation)
+  useLayoutEffect(() => {
+    const container = messagesContainerRef.current;
+    if (!container || loadingMessages) return;
+    if (stickToBottomRef.current) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [
+    selectedConversationId,
+    loadingMessages,
+    messages.length,
+    lastMessageId,
+    selectedConversation?.pendingSuggestion,
+  ]);
+
+  // Keep pinned to the bottom when images or rich cards expand height after initial paint
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, selectedConversation?.pendingSuggestion]);
+    const content = messagesContentRef.current;
+    const container = messagesContainerRef.current;
+    if (!content || !container || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => {
+      if (stickToBottomRef.current && messagesContainerRef.current) {
+        messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+      }
+    });
+
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [selectedConversationId, loadingMessages]);
 
   const filteredConversations = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -397,6 +433,7 @@ export default function AdminChatSupportPage() {
       return;
 
     const text = composerText.trim();
+    stickToBottomRef.current = true;
     setSendingMessage(true);
     setActionBanner(null);
 
@@ -1058,7 +1095,16 @@ export default function AdminChatSupportPage() {
                   </div>
 
                   {/* Message Stream */}
-                  <div className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
+                  <div
+                    ref={messagesContainerRef}
+                    onScroll={() => {
+                      const el = messagesContainerRef.current;
+                      if (!el) return;
+                      stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+                    }}
+                    className="flex-1 overflow-y-auto p-4 custom-scrollbar"
+                  >
+                    <div ref={messagesContentRef} className="space-y-3">
                     {loadingMessages ? (
                       <div className="py-12 text-center text-xs text-text-secondary">
                         {t('chat.loadingMessagesHistory')}
@@ -1307,7 +1353,7 @@ export default function AdminChatSupportPage() {
                       );
                     })()}
 
-                    <div ref={messagesEndRef} />
+                    </div>
                   </div>
 
                   {/* Message Composer */}
