@@ -437,6 +437,10 @@ export const chatStartConversation = onCall(
       });
     }
 
+    // Memoria corta: igual que chatSendCustomerMessage, sobre el doc ya leido (cero lecturas extra).
+    const priorTurns = existingConv.exists ? existingConv.data()?.recentTurns : undefined;
+    const customerTurn: RecentTurn = { role: "customer", text: previewText, at: nowMs };
+
     if (hasPayload && !existingMsgSnap?.exists) {
       batch.set(msgRef, {
         id: msgId,
@@ -490,6 +494,11 @@ export const chatStartConversation = onCall(
             lastMessageAt: FieldValue.serverTimestamp(),
             typingByCustomerAt: null,
             updatedAt: FieldValue.serverTimestamp(),
+            recentTurns: appendTurns(priorTurns, customerTurn, {
+              role: "assistant",
+              text: aiResult.replyText,
+              at: aiAt,
+            }),
           },
           { merge: true }
         );
@@ -513,6 +522,7 @@ export const chatStartConversation = onCall(
             lastMessageAt: FieldValue.serverTimestamp(),
             typingByCustomerAt: null,
             updatedAt: FieldValue.serverTimestamp(),
+            recentTurns: appendTurns(priorTurns, customerTurn),
           },
           { merge: true }
         );

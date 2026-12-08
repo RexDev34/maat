@@ -42,13 +42,13 @@ const geminiText = (text, extra = {}) => ({
   },
 });
 
-let db, plans, chatSendCustomerMessage, engine;
+let db, plans, chatSendCustomerMessage, chatStartConversation, engine;
 if (ON_EMULATOR) {
   process.env.GCLOUD_PROJECT = "demo-maat";
   process.env.GEMINI_API_KEY = "clave-de-prueba-sin-red";
   db = require("../lib/shared/firestore.js").db;
   plans = require("../lib/shared/plans/index.js");
-  chatSendCustomerMessage = require("../lib/chat/mobileAliases.js").chatSendCustomerMessage;
+  ({ chatSendCustomerMessage, chatStartConversation } = require("../lib/chat/mobileAliases.js"));
   engine = require("../lib/chat/mobileReplyEngine.js");
 }
 
@@ -286,4 +286,23 @@ test("ventana con 60 intentos: plantilla sin llamar a Gemini y sin cobro", { ski
   assert.equal(await aiQueriesOf(bid), 1);
   const conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
   assert.equal(conv.aiWindow.attempts, 60);
+});
+
+test("chatStartConversation con primer mensaje guarda 2 recentTurns (cliente y asistente)", { skip }, async () => {
+  const bid = uid("biz");
+  await seedBusiness(bid, { aiConfig: { businessId: bid, enabled: true, language: "es" } });
+  const convId = uid("conv");
+
+  const res = await chatStartConversation.run({
+    data: { businessId: bid, conversationId: convId, token: token(), message: HOURS_QUERY, name: "Victor" },
+    auth: undefined,
+    rawRequest: { headers: {} },
+  });
+
+  const conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
+  assert.equal(conv.recentTurns.length, 2);
+  assert.deepEqual(conv.recentTurns.map((t) => t.role), ["customer", "assistant"]);
+  assert.equal(conv.recentTurns[0].text, HOURS_QUERY);
+  assert.equal(conv.recentTurns[1].text, res.reply.text);
+  assert.equal(conv.recentTurns[1].at, res.reply.at);
 });
