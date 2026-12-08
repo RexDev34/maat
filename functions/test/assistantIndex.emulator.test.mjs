@@ -158,6 +158,34 @@ test("edicion durante el relleno queda reconciliada", { skip }, async () => {
   assert.ok(!all.products.some((p) => p.id === "p0004"));
 });
 
+test("la reconciliacion no pisa escrituras mas nuevas del trigger", { skip }, async () => {
+  cache.clearServerCache();
+  const bid = bizId();
+  await seedProducts(bid, 10);
+  const trig = async (id, data) => {
+    await db.doc(`businesses/${bid}/products/${id}`).update(data);
+    const d = (await db.doc(`businesses/${bid}/products/${id}`).get()).data();
+    await idx.syncIndexEntry(bid, "products", id, idx.toIndexedProduct(id, d));
+  };
+  const r = await idx.seedBusinessIndex(bid, {
+    hooks: {
+      afterRead: async () => {
+        await db.doc(`businesses/${bid}/products/p0003`).update({ price: 111 }); // P: v0 (trigger omitido, ready=false)
+        await db.doc(`businesses/${bid}/products/p0004`).update({ price: 111 }); // Q
+      },
+      afterReconcileRead: async () => {
+        await trig("p0003", { price: 222 }); // P: v1 por el trigger
+        await db.doc(`businesses/${bid}/products/p0004`).delete(); // Q borrado por el trigger
+        await idx.syncIndexEntry(bid, "products", "p0004", null);
+      },
+    },
+  });
+  assert.ok(r.reconciled >= 0);
+  const all = await idx.readAssistantIndex(bid);
+  assert.equal(all.products.find((p) => p.id === "p0003").price, 222);
+  assert.ok(!all.products.some((p) => p.id === "p0004"));
+});
+
 test("el trigger usa meta fresca: chunkCount cambiado se respeta de inmediato", { skip }, async () => {
   const bid = bizId();
   await seedProducts(bid, 5);

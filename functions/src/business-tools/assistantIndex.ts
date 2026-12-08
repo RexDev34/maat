@@ -196,9 +196,10 @@ export async function upsertIndexEntry(
   businessId: string,
   kind: IndexKind,
   id: string,
-  entry: IndexedProduct | IndexedService | null
+  entry: IndexedProduct | IndexedService | null,
+  knownChunkCount?: number
 ): Promise<void> {
-  const { chunkCount } = await readMeta(businessId);
+  const chunkCount = knownChunkCount ?? (await readMeta(businessId)).chunkCount;
   const ref = chunksRef(businessId).doc(String(chunkOf(id, chunkCount)));
   // update con FieldPath: reemplaza solo ese item, no pisa a los demas del chunk y acepta
   // cualquier id (incluso con puntos). Si el chunk aun no existe se crea y se reintenta.
@@ -257,7 +258,7 @@ async function readCatalog(businessId: string, pageSize: number) {
  */
 export async function seedBusinessIndex(
   businessId: string,
-  opts: { dryRun?: boolean; pageSize?: number; hooks?: { afterRead?: () => Promise<void> } } = {}
+  opts: { dryRun?: boolean; pageSize?: number; hooks?: { afterRead?: () => Promise<void>; afterReconcileRead?: () => Promise<void> } } = {}
 ): Promise<SeedResult> {
   const pageSize = opts.pageSize ?? 500;
   if (!opts.dryRun) await markIndexNotReady(businessId);
@@ -278,13 +279,22 @@ export async function seedBusinessIndex(
   await Promise.all(chunks.map((c, n) => chunksRef(businessId).doc(String(n)).set(c, { merge: true })));
   await metaRef(businessId).set({ chunkCount, ready: true, seededAt: FieldValue.serverTimestamp() }, { merge: true });
 
-  result.reconciled = await reconcileIndex(businessId, chunkCount, pageSize);
+  result.reconciled = await reconcileIndex(businessId, chunkCount, pageSize, opts.hooks?.afterReconcileRead);
   if (result.reconciled) logger.info("assistantIndex: reconciliado", { businessId, reconciled: result.reconciled });
   return result;
 }
 
-/** Relee el catalogo y corrige las entradas que difieren del indice (o sobran en el). */
-async function reconcileIndex(businessId: string, chunkCount: number, pageSize: number): Promise<number> {
+/**
+ * Relee el catalogo y detecta candidatos (entradas que difieren del indice o sobran en el). La
+ * comparacion en bloque solo propone candidatos: cada uno se decide en una transaccion que lee el
+ * documento fuente y su chunk de origen, asi nunca pisa una escritura mas nueva de un trigger.
+ */
+async function reconcileIndex(
+  businessId: string,
+  chunkCount: number,
+  pageSize: number,
+  afterRead?: () => Promise<void>
+): Promise<number> {
   const [{ products, services }, chunks] = await Promise.all([
     readCatalog(businessId, pageSize),
     chunksRef(businessId).get(),
@@ -297,22 +307,39 @@ async function reconcileIndex(businessId: string, chunkCount: number, pageSize: 
       }
     }
   }
-  let n = 0;
+  const candidates: Array<[IndexKind, string]> = [];
   for (const [kind, list] of [["products", products], ["services", services]] as const) {
     const seen = new Set<string>();
     for (const e of list as Array<IndexedProduct | IndexedService>) {
       seen.add(e.id);
-      if (stableSerialize(have[kind].get(e.id)) !== stableSerialize(e)) {
-        await upsertIndexEntry(businessId, kind, e.id, e);
-        n++;
-      }
+      if (stableSerialize(have[kind].get(e.id)) !== stableSerialize(e)) candidates.push([kind, e.id]);
     }
-    for (const id of have[kind].keys()) {
-      if (!seen.has(id)) {
-        await upsertIndexEntry(businessId, kind, id, null);
-        n++;
+    for (const id of have[kind].keys()) if (!seen.has(id)) candidates.push([kind, id]);
+  }
+  await afterRead?.();
+
+  let n = 0;
+  for (const [kind, id] of candidates) {
+    const srcRef = (kind === "products" ? paths.products(businessId) : paths.services(businessId)).doc(id);
+    const chunkRef = chunksRef(businessId).doc(String(chunkOf(id, chunkCount)));
+    const changed = await db.runTransaction(async (tx) => {
+      const [src, chunk] = await Promise.all([tx.get(srcRef), tx.get(chunkRef)]);
+      const fresh = src.exists
+        ? kind === "products"
+          ? toIndexedProduct(id, src.data() || {})
+          : toIndexedService(id, src.data() || {})
+        : null;
+      const current = chunk.exists ? (chunk.data()?.[kind] || {})[id] : undefined;
+      if (stableSerialize(current ?? null) === stableSerialize(fresh)) return false;
+      if (!chunk.exists) {
+        if (!fresh) return false;
+        tx.set(chunkRef, { [kind]: { [id]: fresh } }, { merge: true });
+      } else {
+        tx.update(chunkRef, new FieldPath(kind, id), fresh ?? FieldValue.delete());
       }
-    }
+      return true;
+    });
+    if (changed) n++;
   }
   return n;
 }
@@ -328,10 +355,10 @@ export async function syncIndexEntry(
   id: string,
   entry: IndexedProduct | IndexedService | null
 ): Promise<void> {
-  const { ready } = await readMeta(businessId);
+  const { ready, chunkCount } = await readMeta(businessId);
   if (!ready) return;
   try {
-    await upsertIndexEntry(businessId, kind, id, entry);
+    await upsertIndexEntry(businessId, kind, id, entry, chunkCount);
   } catch (err) {
     logger.error("assistantIndex: fallo de escritura, indice marcado no listo", {
       businessId,
