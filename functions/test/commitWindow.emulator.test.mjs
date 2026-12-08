@@ -137,3 +137,38 @@ test("estado obsoleto (nada nuevo guardado): se libera la ventana abierta y se r
   const conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
   assert.equal(conv.aiWindow, undefined);
 });
+
+test("sugerencia (AI_ASSISTED) suma aiWindow.replies y su reintento no vuelve a sumar", { skip }, async () => {
+  const bid = uid("biz");
+  const convId = uid("conv");
+  await seed(bid, convId, { controlMode: "AI_ASSISTED" });
+
+  const first = await commit(bid, convId, 1);
+  assert.equal(first.modeResult, "SAVED_AS_SUGGESTION");
+  let conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
+  assert.equal(conv.aiWindow.replies, 1);
+  assert.equal(await aiQueriesOf(bid), 1);
+
+  const retry = await commit(bid, convId, 1);
+  assert.equal(retry.modeResult, "SAVED_AS_SUGGESTION");
+  assert.equal(retry.pendingSuggestion.requestId, first.pendingSuggestion.requestId);
+  conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
+  assert.equal(conv.aiWindow.replies, 1);
+});
+
+test("reintento idempotente de la respuesta 40 devuelve el mensaje guardado, sin resource-exhausted", { skip }, async () => {
+  const bid = uid("biz");
+  const convId = uid("conv");
+  await seed(bid, convId, { aiWindow: { startedAt: Date.now() - 1000, replies: 39 } });
+
+  const fortieth = await commit(bid, convId, 40);
+  assert.equal(fortieth.modeResult, "DELIVERED_TO_CUSTOMER");
+  assert.equal((await db.doc(`businesses/${bid}/conversations/${convId}`).get()).get("aiWindow.replies"), 40);
+
+  const retry = await commit(bid, convId, 40);
+  assert.equal(retry.committed, true);
+  assert.equal(retry.modeResult, "DELIVERED_TO_CUSTOMER");
+  assert.equal(retry.message.id, fortieth.message.id);
+  assert.equal((await db.doc(`businesses/${bid}/conversations/${convId}`).get()).get("aiWindow.replies"), 40);
+  assert.equal(await aiQueriesOf(bid), 0);
+});

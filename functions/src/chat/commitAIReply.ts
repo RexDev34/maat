@@ -1,4 +1,5 @@
 import { onCall } from "firebase-functions/v2/https";
+import type { DocumentSnapshot } from "firebase-admin/firestore";
 import {
   AIConfig,
   AIConversation,
@@ -28,6 +29,38 @@ import {
 import { invalidArgumentError, notFoundError, resourceExhaustedError, throwHttpsError } from "../shared/errors";
 import { dispatchChatNotification } from "../notifications/fcm";
 import { writeAuditEvent } from "../security/authorization";
+
+/**
+ * Resultado ya guardado para este requestId: el mensaje de IA entregado o la sugerencia pendiente.
+ * null si la solicitud es nueva.
+ */
+function idempotentResult(
+  convSnap: DocumentSnapshot,
+  msgSnap: DocumentSnapshot,
+  requestId: string
+): CommitAIReplyResponse | null {
+  if (!convSnap.exists) return null;
+  const conv = convSnap.data() as AIConversation;
+  if (msgSnap.exists) {
+    return {
+      committed: true,
+      modeResult: "DELIVERED_TO_CUSTOMER",
+      message: { id: msgSnap.id, ...(msgSnap.data() as Omit<AIMessage, "id">) } as AIMessage,
+      currentControlVersion: conv.controlVersion,
+      currentControlMode: conv.controlMode,
+    };
+  }
+  if (conv.pendingSuggestion && conv.pendingSuggestion.requestId === requestId) {
+    return {
+      committed: true,
+      modeResult: "SAVED_AS_SUGGESTION",
+      pendingSuggestion: conv.pendingSuggestion,
+      currentControlVersion: conv.controlVersion,
+      currentControlMode: conv.controlMode,
+    };
+  }
+  return null;
+}
 
 export const commitAIReply = onCall(
   CALLABLE_OPTIONS,
@@ -60,11 +93,20 @@ export const commitAIReply = onCall(
 
     // Cobro por conversacion: una consulta de IA abre una ventana de 24 h (hasta 40 respuestas).
     const convRef = paths.conversation(businessId, conversationId);
+    const msgId = `msg_ai_${requestId}`;
+    const msgRef = paths.messages(businessId, conversationId).doc(msgId);
+    const [preConvSnap, preMsgSnap] = await Promise.all([convRef.get(), msgRef.get()]);
+
+    // Reintento idempotente: si esta solicitud ya se guardo, se devuelve sin reclamar la ventana
+    // (si no, el reintento de la respuesta 40 chocaria con el tope).
+    const already = idempotentResult(preConvSnap, preMsgSnap, requestId);
+    if (already) return already;
+
     const windowNow = Date.now();
     const claim = await claimAIWindow({
       businessId,
       convRef,
-      convSnap: await convRef.get(),
+      convSnap: preConvSnap,
       nowMs: windowNow,
     });
     if (!claim.granted && claim.reason === "capped") {
@@ -88,8 +130,6 @@ export const commitAIReply = onCall(
         limit: limits.monthlyAiReplies,
       });
     }
-    const msgId = `msg_ai_${requestId}`;
-    const msgRef = paths.messages(businessId, conversationId).doc(msgId);
     const aiConfigRef = paths.aiConfig(businessId);
     const businessRef = paths.business(businessId);
 
@@ -120,18 +160,8 @@ export const commitAIReply = onCall(
       const aiConfig = aiConfigSnap.exists ? (aiConfigSnap.data() as AIConfig) : null;
 
       // Idempotency check if already committed
-      if (existingMsgSnap.exists) {
-        return {
-          committed: true,
-          modeResult: "DELIVERED_TO_CUSTOMER",
-          message: {
-            id: existingMsgSnap.id,
-            ...(existingMsgSnap.data() as Omit<AIMessage, "id">),
-          } as AIMessage,
-          currentControlVersion: conv.controlVersion,
-          currentControlMode: conv.controlMode,
-        };
-      }
+      const already = idempotentResult(convSnap, existingMsgSnap, requestId);
+      if (already) return already;
 
       // Check stale controlVersion first to prevent race conditions on admin takeover
       if (data.expectedControlVersion !== conv.controlVersion) {
@@ -186,6 +216,8 @@ export const commitAIReply = onCall(
         tx.update(convRef, {
           pendingSuggestion,
           updatedAt: now,
+          // La sugerencia tambien cuenta para el tope de 40 por ventana.
+          "aiWindow.replies": FieldValue.increment(1),
         });
 
         committedNew = true;
