@@ -28,6 +28,7 @@ import {
   buildAbuseWarningReply,
   buildBoundedConversationContext,
   buildNaturalSmallTalkReply,
+  FALLBACK_GEMINI_MODEL,
   classifyCustomerMessageIntent,
   detectAbusiveLanguage,
   detectPromptInjection,
@@ -40,9 +41,28 @@ export function getFirebaseAIInstance() {
   const backendPref = process.env.NEXT_PUBLIC_FIREBASE_AI_BACKEND || "GOOGLE_AI";
   const backend =
     backendPref === "VERTEX_AI"
-      ? new VertexAIBackend("us-central1")
+      ? new VertexAIBackend("global")
       : new GoogleAIBackend();
   return getAI(app, { backend });
+}
+
+/** Google responde 404/403 cuando el proyecto no puede usar un modelo (retirado o restringido). */
+export function isModelUnavailableError(err: unknown): boolean {
+  const message = String((err as { message?: string })?.message ?? err);
+  return /\[404[ \]]|not found|no longer available|not supported for/i.test(message);
+}
+
+/** 3.8 Flash razona en nivel medio por defecto y esos tokens se cobran como salida. */
+export function generationConfigFor(
+  model: SupportedGeminiModel,
+  temperature: number,
+  maxOutputTokens: number
+) {
+  return {
+    temperature,
+    maxOutputTokens,
+    ...(model === "gemini-3.8-flash" ? { thinkingConfig: { thinkingLevel: "LOW" } } : {}),
+  };
 }
 
 function defineObjectParameters(
@@ -480,32 +500,44 @@ export async function runCustomerAITurnWithFirebaseAI(params: {
 
   try {
     const ai = getFirebaseAIInstance();
-    const generativeModel = getGenerativeModel(
-      ai,
-      {
-        model: config.model,
-        systemInstruction,
-        tools: toolsConfig,
-        generationConfig: {
-          temperature: config.temperature,
-          maxOutputTokens: config.maxOutputTokens,
-        },
-      },
-      {
-        timeout: AI_CHAT_LIMITS.TOOL_TIMEOUT_MS * 2,
-      }
-    );
-
     const chatHistory: Content[] = bounded.recentMessages.map((m) => ({
       role: m.role,
       parts: [{ text: m.text }],
     }));
+    const startChat = (modelName: SupportedGeminiModel) =>
+      getGenerativeModel(
+        ai,
+        {
+          model: modelName,
+          systemInstruction,
+          tools: toolsConfig,
+          generationConfig: generationConfigFor(modelName, config.temperature, config.maxOutputTokens),
+        },
+        { timeout: AI_CHAT_LIMITS.TOOL_TIMEOUT_MS * 2 }
+      ).startChat({ history: chatHistory });
 
-    const chat = generativeModel.startChat({
-      history: chatHistory,
-    });
+    let modelUsed = config.model;
+    let chat = startChat(modelUsed);
+    // Suma el consumo de todas las vueltas del turno: cada llamada se cobra completa.
+    const tokens = { prompt: 0, completion: 0, total: 0 };
+    const send = async (input: string | Part[]) => {
+      const res = await chat.sendMessage(input);
+      const u = res.response.usageMetadata;
+      tokens.prompt += u?.promptTokenCount ?? 0;
+      tokens.completion += u?.candidatesTokenCount ?? 0;
+      tokens.total += u?.totalTokenCount ?? 0;
+      return res;
+    };
 
-    let result = await chat.sendMessage(latestCustomerMessage);
+    let result;
+    try {
+      result = await send(latestCustomerMessage);
+    } catch (err) {
+      if (modelUsed === FALLBACK_GEMINI_MODEL || !isModelUnavailableError(err)) throw err;
+      modelUsed = FALLBACK_GEMINI_MODEL;
+      chat = startChat(modelUsed);
+      result = await send(latestCustomerMessage);
+    }
     let turnCount = 0;
 
     while (turnCount < AI_CHAT_LIMITS.MAX_TOOL_CALLS_PER_TURN) {
@@ -581,21 +613,20 @@ export async function runCustomerAITurnWithFirebaseAI(params: {
       }
 
       turnCount++;
-      result = await chat.sendMessage(responseParts);
+      result = await send(responseParts);
     }
 
     const finalText = result.response.text()?.trim() || config.fallbackMessage;
-    const usage = result.response.usageMetadata;
 
     return {
       replyText: finalText,
-      model: config.model,
+      model: modelUsed,
       toolsUsed,
       requestHumanHandoff,
       handoffReason,
-      promptTokens: usage?.promptTokenCount,
-      completionTokens: usage?.candidatesTokenCount,
-      totalTokens: usage?.totalTokenCount,
+      promptTokens: tokens.prompt || undefined,
+      completionTokens: tokens.completion || undefined,
+      totalTokens: tokens.total || undefined,
       latencyMs: Date.now() - startTime,
     };
   } catch (sdkErr: any) {

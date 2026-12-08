@@ -9,10 +9,9 @@ export type MessageContentType = 'text' | 'product_card' | 'service_card' | 'sys
 export type MessageDeliveryStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'rejected_stale';
 
 export type SupportedGeminiModel =
-  | 'gemini-2.5-flash'
-  | 'gemini-2.5-pro'
   | 'gemini-2.5-flash-lite'
-  | 'gemini-2.0-flash';
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-3.8-flash';
 
 export type CustomerToolName =
   | 'searchProducts'

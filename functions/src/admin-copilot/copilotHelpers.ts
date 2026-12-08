@@ -132,7 +132,7 @@ export async function persistCopilotExchange(params: {
   const model =
     params.model && SUPPORTED_MODELS.includes(params.model)
       ? params.model
-      : "gemini-2.5-flash";
+      : "gemini-2.5-flash-lite";
 
   const adminMessage: AdminCopilotMessage = {
     id: adminMsgId,

@@ -15,6 +15,9 @@ import {
   formatAssistantDisplayName,
   normalizeIntentText,
 } from "./mobileReplyEngine";
+import { enforceAIEntitlementQuota } from "../security/entitlements";
+
+const IMAGE_MODEL = "gemini-3.5-flash-lite" as const;
 
 export interface IncomingChatImage {
   base64: string;
@@ -351,7 +354,7 @@ async function callGeminiVisionWithWebSearch(params: {
   images: IncomingChatImage[];
   prompt: string;
 }): Promise<any> {
-  const model = "gemini-2.5-flash";
+  const model = IMAGE_MODEL;
   const imageParts = params.images.map((img) => ({
     inlineData: {
       mimeType: img.mimeType,
@@ -402,9 +405,9 @@ async function callGeminiVisionWithWebSearch(params: {
     throw new Error("No hay credenciales configuradas para Gemini API ni Vertex AI.");
   }
 
-  const vertexEndpoint = `https://us-central1-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(
+  const vertexEndpoint = `https://aiplatform.googleapis.com/v1/projects/${encodeURIComponent(
     auth.projectId
-  )}/locations/us-central1/publishers/google/models/${model}:generateContent`;
+  )}/locations/global/publishers/google/models/${model}:generateContent`;
 
   const vertexBody = {
     contents: [
@@ -671,6 +674,8 @@ export async function analyzePartImagesAndQuote(params: {
       imageCount: params.images.length,
     });
 
+    await enforceAIEntitlementQuota(params.businessId, "AI_REPLY");
+
     const rawResponse = await callGeminiVisionWithWebSearch({
       images: params.images,
       prompt,
@@ -680,7 +685,7 @@ export async function analyzePartImagesAndQuote(params: {
 
     await recordAIUsageMetrics({
       businessId: params.businessId,
-      model: "gemini-2.5-flash",
+      model: IMAGE_MODEL,
       aiReplyCount: 1,
       latencyMs: Date.now() - startedAt,
       promptTokens: analysis.promptTokens,

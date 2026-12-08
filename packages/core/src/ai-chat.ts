@@ -15,11 +15,22 @@ import {
 } from '@maat/types';
 
 export const SUPPORTED_GEMINI_MODELS: readonly SupportedGeminiModel[] = [
-  'gemini-2.5-flash',
-  'gemini-2.5-pro',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
 ] as const;
+
+/** El mas barato por token; es el que usa todo negocio sin configuracion propia. */
+export const DEFAULT_GEMINI_MODEL: SupportedGeminiModel = 'gemini-2.5-flash-lite';
+/** Se usa si Google no permite o ya retiro el modelo configurado. */
+export const FALLBACK_GEMINI_MODEL: SupportedGeminiModel = 'gemini-3.5-flash-lite';
+
+/** Configuraciones guardadas pueden traer modelos retirados (2.0 / 2.5 Flash y Pro). */
+export function resolveGeminiModel(raw: unknown): SupportedGeminiModel {
+  return SUPPORTED_GEMINI_MODELS.includes(raw as SupportedGeminiModel)
+    ? (raw as SupportedGeminiModel)
+    : DEFAULT_GEMINI_MODEL;
+}
 
 export const ALL_CUSTOMER_TOOLS: readonly CustomerToolName[] = [
   'searchProducts',
@@ -124,7 +135,7 @@ export function createDefaultAIConfig(businessId: string, now: any = new Date())
   return {
     businessId,
     enabled: true,
-    model: 'gemini-2.5-flash',
+    model: DEFAULT_GEMINI_MODEL,
     language: 'es',
     temperature: 0.5,
     maxOutputTokens: 768,
@@ -161,7 +172,9 @@ export function validateAIConfigInput(
   }
 
   if (partial.model !== undefined) {
-    if (!SUPPORTED_GEMINI_MODELS.includes(partial.model)) {
+    if (['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'].includes(partial.model as string)) {
+      sanitized.model = DEFAULT_GEMINI_MODEL;
+    } else if (!SUPPORTED_GEMINI_MODELS.includes(partial.model)) {
       errors.push(`Modelo no soportado: ${partial.model}.`);
     } else {
       sanitized.model = partial.model;
@@ -1080,13 +1093,13 @@ export function estimateGeminiCostUsd(params: {
 
   // Rates per 1M tokens in USD
   const rates: Record<SupportedGeminiModel, { inputPer1M: number; outputPer1M: number }> = {
-    'gemini-2.5-flash': { inputPer1M: 0.15, outputPer1M: 0.6 },
-    'gemini-2.5-pro': { inputPer1M: 1.25, outputPer1M: 10.0 },
-    'gemini-2.5-flash-lite': { inputPer1M: 0.075, outputPer1M: 0.3 },
-    'gemini-2.0-flash': { inputPer1M: 0.1, outputPer1M: 0.4 },
+    'gemini-2.5-flash-lite': { inputPer1M: 0.1, outputPer1M: 0.4 },
+    'gemini-3.5-flash-lite': { inputPer1M: 0.3, outputPer1M: 2.5 },
+    // Precio vigente desde 2027-01-01 (promocion de 0.75 / 3.75 hasta 2026-12-31).
+    'gemini-3.8-flash': { inputPer1M: 1.5, outputPer1M: 7.5 },
   };
 
-  const modelRate = rates[params.model] || rates['gemini-2.5-flash'];
+  const modelRate = rates[params.model] || rates[DEFAULT_GEMINI_MODEL];
   const cost =
     (promptTokens / 1_000_000) * modelRate.inputPer1M +
     (completionTokens / 1_000_000) * modelRate.outputPer1M;

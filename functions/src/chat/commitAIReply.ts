@@ -45,7 +45,7 @@ export const commitAIReply = onCall(
       invalidArgumentError("expectedControlVersion debe ser un entero positivo.");
     }
 
-    const model = SUPPORTED_MODELS.includes(data.model) ? data.model : "gemini-2.5-flash";
+    const model = SUPPORTED_MODELS.includes(data.model) ? data.model : "gemini-2.5-flash-lite";
     const toolsUsed: CustomerToolName[] = Array.isArray(data.toolsUsed)
       ? data.toolsUsed.filter((t): t is CustomerToolName => ALL_CUSTOMER_TOOLS.includes(t))
       : [];

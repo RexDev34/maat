@@ -80,6 +80,11 @@ export function initAppCheck(): AppCheck | null {
   if (!siteKey) return null;
 
   try {
+    if (process.env.NODE_ENV === "development") {
+      // Imprime un token de depuracion en la consola; registralo en Firebase Console > App Check.
+      (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN =
+        process.env.NEXT_PUBLIC_FIREBASE_APPCHECK_DEBUG_TOKEN || true;
+    }
     appCheckInstance = initializeAppCheck(app, {
       provider: new ReCaptchaV3Provider(siteKey),
       isTokenAutoRefreshEnabled: true,
@@ -90,6 +95,9 @@ export function initAppCheck(): AppCheck | null {
     return null;
   }
 }
+
+// AI Logic exige App Check en este proyecto: sin esto cada llamada a Gemini responde 401.
+initAppCheck();
 
 export async function getFirebaseMessaging(): Promise<Messaging | null> {
   if (typeof window === "undefined") return null;

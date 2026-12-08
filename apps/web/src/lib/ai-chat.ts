@@ -11,6 +11,7 @@ import {
   updateDoc,
   deleteDoc,
   limit,
+  limitToLast,
   where,
 } from "firebase/firestore";
 import { getGenerativeModel } from "firebase/ai";
@@ -41,6 +42,8 @@ import {
   evaluateAIReplyCommit,
   evaluateControlTransition,
   formatAssistantDisplayName,
+  resolveGeminiModel,
+  FALLBACK_GEMINI_MODEL,
   sanitizeChatMessageContent,
   searchProductsInCatalog,
   toPublicProductSummary,
@@ -48,11 +51,14 @@ import {
   validateAIConfigInput,
   verifyProductCompatibility,
 } from "@maat/core";
+import { limitReachedMessage, normalizePlanId } from "@maat/plans";
 import {
   ADMIN_COPILOT_TOOL_DECLARATIONS,
   buildAdminCopilotSystemInstruction,
   callCloudFunction,
+  generationConfigFor,
   getFirebaseAIInstance,
+  isModelUnavailableError,
   runCustomerAITurnWithFirebaseAI,
 } from "./ai-logic";
 import {
@@ -60,6 +66,33 @@ import {
   markChatNotificationsAsRead,
   upsertChatMessageNotification,
 } from "./notifications";
+
+/**
+ * Revisa el cupo ANTES de llamar a Gemini (el servidor lo descuenta despues, al guardar).
+ * Sin esto, un negocio sin cupo seguia generando costo en cada mensaje.
+ */
+async function assertAIQuota(businessId: string): Promise<void> {
+  const biz = (await getDoc(doc(db, "businesses", businessId))).data();
+  const tenantId: string = biz?.tenantId || businessId;
+  const tenant =
+    tenantId === businessId ? biz : (await getDoc(doc(db, "businesses", tenantId))).data();
+  const max = tenant?.effectiveLimits?.aiQueriesPerMonth;
+  if (typeof max !== "number" || max === -1) return;
+  // Solo miembros leen el contador; para los demas decide el servidor al guardar.
+  const usageSnap = await getDoc(doc(db, `businesses/${tenantId}/usage`, "current")).catch(() => null);
+  const usage = usageSnap?.data();
+  const periodEnd = usage?.periodEnd?.toDate?.() as Date | undefined;
+  if (periodEnd && periodEnd.getTime() <= Date.now()) return;
+  if ((usage?.aiQueries ?? 0) >= max) {
+    throw new Error(
+      limitReachedMessage("aiQueriesPerMonth", normalizePlanId(tenant?.planId ?? tenant?.plan), max)
+    );
+  }
+}
+
+function isQuotaError(err: unknown): boolean {
+  return (err as { code?: string })?.code === "functions/resource-exhausted";
+}
 
 function getCurrentMonthKey(): string {
   const now = new Date();
@@ -85,6 +118,7 @@ export async function getAIConfig(businessId: string): Promise<AIConfig> {
       return {
         ...createDefaultAIConfig(businessId),
         ...data,
+        model: resolveGeminiModel(data.model),
         businessId,
       };
     }
@@ -969,7 +1003,7 @@ export async function triggerAIForConversationTurn(params: {
             `businesses/${businessId}/conversations/${conversationId}/messages`
           ),
           orderBy("createdAt", "asc"),
-          limit(30)
+          limitToLast(30)
         )
       ),
       getDoc(doc(db, `businesses/${businessId}/conversations`, conversationId)),
@@ -990,6 +1024,8 @@ export async function triggerAIForConversationTurn(params: {
   const existingSummary = convSnap.exists()
     ? convSnap.data()?.summary || null
     : null;
+
+  await assertAIQuota(businessId);
 
   const aiTurn = await runCustomerAITurnWithFirebaseAI({
     businessId,
@@ -1040,7 +1076,9 @@ export async function triggerAIForConversationTurn(params: {
         ...(aiTurn.handoffReason ? { handoffReason: aiTurn.handoffReason } : {}),
       }
     );
-  } catch {
+  } catch (commitErr) {
+    // Sin cupo o con limite de frecuencia no se guarda la respuesta por la via local.
+    if (isQuotaError(commitErr)) throw commitErr;
     // Atomic client-side transaction enforcing the exact controlVersion and controlMode check
     const convRef = doc(
       db,
@@ -1646,10 +1684,13 @@ export async function executePrivateAdminCopilotAction(params: {
           matchedServices.slice(0, 4)
         )}`;
 
+  await assertAIQuota(businessId);
+
+  let copilotModel = config.model;
   try {
     const ai = getFirebaseAIInstance();
-    const model = getGenerativeModel(ai, {
-      model: config.model,
+    const buildModel = (modelName: typeof config.model) => getGenerativeModel(ai, {
+      model: modelName,
       systemInstruction: buildAdminCopilotSystemInstruction({
         businessName,
         businessNiche: nicheName,
@@ -1660,13 +1701,16 @@ export async function executePrivateAdminCopilotAction(params: {
           functionDeclarations: Object.values(ADMIN_COPILOT_TOOL_DECLARATIONS),
         },
       ],
-      generationConfig: {
-        temperature: 0.25,
-        maxOutputTokens: 768,
-      },
+      generationConfig: generationConfigFor(modelName, 0.25, 768),
     });
 
-    const result = await model.generateContent(promptForModel);
+    const result = await buildModel(copilotModel)
+      .generateContent(promptForModel)
+      .catch((err) => {
+        if (!isModelUnavailableError(err)) throw err;
+        copilotModel = FALLBACK_GEMINI_MODEL;
+        return buildModel(copilotModel).generateContent(promptForModel);
+      });
     generatedText = result.response.text()?.trim() || "";
     promptTokens = result.response.usageMetadata?.promptTokenCount;
     completionTokens = result.response.usageMetadata?.candidatesTokenCount;
@@ -1768,7 +1812,7 @@ export async function executePrivateAdminCopilotAction(params: {
     content: generatedText,
     suggestedCustomerReply: suggestedReply,
     metadata: {
-      model: config.model,
+      model: copilotModel,
       requestId,
       conversationId: conversation.id,
       ...(typeof promptTokens === "number" ? { promptTokens } : {}),
@@ -1788,7 +1832,7 @@ export async function executePrivateAdminCopilotAction(params: {
             conversationId: conversation.id,
             sessionId,
             generatedSummary: generatedText,
-            model: config.model,
+            model: copilotModel,
             promptTokens,
             completionTokens,
             totalTokens,
@@ -1802,7 +1846,7 @@ export async function executePrivateAdminCopilotAction(params: {
             sessionId,
             adminInstruction: customPrompt,
             generatedSuggestion: suggestedReply || generatedText,
-            model: config.model,
+            model: copilotModel,
             promptTokens,
             completionTokens,
             totalTokens,
@@ -1816,7 +1860,7 @@ export async function executePrivateAdminCopilotAction(params: {
             prompt: customPrompt,
             generatedAnalysis: generatedText,
             suggestedCustomerReply: suggestedReply,
-            model: config.model,
+            model: copilotModel,
             promptTokens,
             completionTokens,
             totalTokens,
@@ -1833,7 +1877,8 @@ export async function executePrivateAdminCopilotAction(params: {
         createdAt: normalizeTimestamp(cfRes.copilotMessage.createdAt),
       };
     }
-  } catch {
+  } catch (persistErr) {
+    if (isQuotaError(persistErr)) throw persistErr;
     const now = new Date();
     const sessionRef = doc(
       db,
