@@ -271,3 +271,30 @@ test("redactionDocFields: countAttempt suma aiWindow.attempts en el mismo write"
   const off = redactionDocFields({ redactionOn: false, source: "template", countReply: false, countAttempt: true, convExists: true });
   assert.deepEqual(off, { message: {}, conversation: {} });
 });
+
+// ------------------------------------------------------------------ M2: tokens de la caida
+test("caida del redactor con tokens: usage con aiReplyCount 0; sin tokens: sin usage", async () => {
+  const withTokens = spies({
+    granted: true,
+    opened: false,
+    redacted: { text: TEMPLATE, source: "template", reason: "unknown_number", promptTokens: 140, completionTokens: 25 },
+  });
+  const r1 = await chooseReply({ aiConfig: { assistantRedaction: true }, engine: makeEngine(), window: withTokens.window, redact: withTokens.redact, input: INPUT });
+  assert.equal(r1.source, "template");
+  assert.equal(r1.usage.promptTokens, 140);
+  assert.equal(r1.usage.completionTokens, 25);
+  assert.equal(r1.usage.aiReplyCount, 0);
+  assert.ok(r1.usage.latencyMs >= 0);
+
+  const noTokens = spies({
+    granted: true,
+    opened: false,
+    redacted: { text: TEMPLATE, source: "template", reason: "model_error", promptTokens: 0, completionTokens: 0 },
+  });
+  const r2 = await chooseReply({ aiConfig: { assistantRedaction: true }, engine: makeEngine(), window: noTokens.window, redact: noTokens.redact, input: INPUT });
+  assert.equal(r2.usage, undefined);
+
+  const ok = spies({ granted: true });
+  const r3 = await chooseReply({ aiConfig: { assistantRedaction: true }, engine: makeEngine(), window: ok.window, redact: ok.redact, input: INPUT });
+  assert.equal(r3.usage.aiReplyCount, 1);
+});

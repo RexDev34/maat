@@ -934,7 +934,8 @@ export const chatSendCustomerMessage = onCall(
         recordAIUsageMetrics({
           businessId,
           model: REDACTION_MODEL,
-          aiReplyCount: 1,
+          // Tambien en caidas a plantilla con tokens: el costo se registra aunque no se publique.
+          aiReplyCount: redactionUsage.aiReplyCount,
           promptTokens: redactionUsage.promptTokens,
           completionTokens: redactionUsage.completionTokens,
           totalTokens: redactionUsage.promptTokens + redactionUsage.completionTokens,

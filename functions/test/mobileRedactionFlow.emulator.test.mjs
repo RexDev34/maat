@@ -306,3 +306,19 @@ test("chatStartConversation con primer mensaje guarda 2 recentTurns (cliente y a
   assert.equal(conv.recentTurns[1].text, res.reply.text);
   assert.equal(conv.recentTurns[1].at, res.reply.at);
 });
+
+test("caida del redactor por control (numero inventado) registra los tokens sin contar respuesta", { skip }, async () => {
+  const bid = uid("biz");
+  await seedBusiness(bid, { aiConfig: { businessId: bid, assistantRedaction: true } });
+  const convId = uid("conv");
+  geminiReplies["gemini-2.5-flash-lite"] = () => geminiText("Abrimos a las 10 y la consulta cuesta $777.");
+
+  const res = await send(bid, convId, token());
+
+  assert.equal(res.reply.text, templateFor(HOURS_QUERY));
+  const { getCurrentMonthPeriodKey } = require("../lib/shared/firestore.js");
+  const usage = (await db.doc(`businesses/${bid}/aiUsage/${getCurrentMonthPeriodKey()}`).get()).data();
+  assert.equal(usage.promptTokens, 111);
+  assert.equal(usage.completionTokens, 22);
+  assert.equal(usage.totalAiReplies, undefined);
+});

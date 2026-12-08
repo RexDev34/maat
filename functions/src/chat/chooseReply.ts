@@ -12,8 +12,11 @@ export interface ReplyChoice {
   releaseWindow: boolean;
   /** Se llamo a Gemini (salga ai o plantilla): suma 1 a `aiWindow.attempts`. */
   attempted: boolean;
-  /** Solo con `source === "ai"`: datos para recordAIUsageMetrics. */
-  usage?: { promptTokens: number; completionTokens: number; latencyMs: number };
+  /**
+   * Datos para recordAIUsageMetrics siempre que Gemini cobro tokens de entrada (tambien en una
+   * caida a plantilla). `aiReplyCount` es 1 solo si se publico el texto redactado.
+   */
+  usage?: { promptTokens: number; completionTokens: number; latencyMs: number; aiReplyCount: number };
 }
 
 /**
@@ -47,19 +50,26 @@ export async function chooseReply(params: {
 
   const startedAt = Date.now();
   const result = await params.redact(params.input);
+  const usage = (aiReplyCount: number) => ({
+    promptTokens: result.promptTokens,
+    completionTokens: result.completionTokens,
+    latencyMs: Date.now() - startedAt,
+    aiReplyCount,
+  });
   if (result.source !== "ai") {
-    return { ...template, releaseWindow: claim.opened, attempted: true };
+    return {
+      ...template,
+      releaseWindow: claim.opened,
+      attempted: true,
+      ...(result.promptTokens > 0 ? { usage: usage(0) } : {}),
+    };
   }
   return {
     text: result.text,
     source: "ai",
     releaseWindow: false,
     attempted: true,
-    usage: {
-      promptTokens: result.promptTokens,
-      completionTokens: result.completionTokens,
-      latencyMs: Date.now() - startedAt,
-    },
+    usage: usage(1),
   };
 }
 
