@@ -160,8 +160,21 @@ interface NumberMention {
   money: boolean;
 }
 
-const MONEY_AFTER = /^\s*(pesos?|mxn|usd|d[oó]lares|d[oó]lar|dlls?|varos)\b/i;
+// A number is a price/amount when it sits next to a currency marker, "%", or a
+// magnitude word ("5 mil", "2k").
+const MONEY_AFTER =
+  /^\s*(%|k\b|mil\b|mill[oó]n(es)?\b|pesos?\b|mxn\b|usd\b|d[oó]lares\b|d[oó]lar\b|dlls?\b|varos\b)/i;
 const MONEY_BEFORE = /(\$|mxn)\s*$/i;
+// Small numbers are free-form ("2 opciones") except when they count stock or time.
+const UNIT_AFTER =
+  /^\s*(piezas?|pzas?|unidades?|d[ií]as?|semanas?|horas?|hrs?|minutos?|meses|mes|a[nñ]os?)\b/i;
+
+interface NumberMention {
+  raw: string;
+  value: string;
+  money: boolean;
+  unit: boolean;
+}
 
 function numberMentions(text: string): NumberMention[] {
   const out: NumberMention[] = [];
@@ -172,7 +185,12 @@ function numberMentions(text: string): NumberMention[] {
     if (value === null) continue;
     const before = text.slice(Math.max(0, m.index - 5), m.index);
     const after = text.slice(m.index + m[0].length, m.index + m[0].length + 12);
-    out.push({ raw: m[0], value, money: MONEY_BEFORE.test(before) || MONEY_AFTER.test(after) });
+    out.push({
+      raw: m[0],
+      value,
+      money: MONEY_BEFORE.test(before) || MONEY_AFTER.test(after),
+      unit: UNIT_AFTER.test(after),
+    });
   }
   return out;
 }
@@ -189,65 +207,114 @@ const WORD_VALUES: Record<string, number> = {
   quinientas: 500, seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700,
   ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900,
 };
+const MAGNITUDE_WORDS = new Set(["mil", "millon", "millones"]);
 const MONEY_WORDS = new Set(["peso", "pesos", "mxn", "dolar", "dolares", "dlls", "varos"]);
 
-/** Spanish amounts written in words right before a currency word ("mil doscientos pesos"). */
+function isNumberWord(w: string): boolean {
+  return w in WORD_VALUES || MAGNITUDE_WORDS.has(w);
+}
+
+function isBigWord(w: string): boolean {
+  return MAGNITUDE_WORDS.has(w) || w === "cien" || w === "ciento" || /cient[oa]s$/.test(w);
+}
+
+function parseSpelled(seq: string[]): number {
+  let total = 0;
+  let current = 0;
+  for (const w of seq) {
+    if (w === "mil") {
+      total += (current || 1) * 1000;
+      current = 0;
+    } else if (w === "millon" || w === "millones") {
+      total = (total + (current || 1)) * 1_000_000;
+      current = 0;
+    } else {
+      current += WORD_VALUES[w];
+    }
+  }
+  return total + current;
+}
+
+/**
+ * Spanish amounts written in words: any run right before a currency word
+ * ("cinco pesos"), and any run with mil/cien/-cientos even without one
+ * ("mil trescientos"). Idioms "mil gracias" and "cien por ciento" are skipped.
+ */
 function spelledMoneyAmounts(folded: string): number[] {
   const words = folded.split(/[^a-z0-9]+/).filter(Boolean);
   const amounts: number[] = [];
-  for (let i = 0; i < words.length; i++) {
-    if (!MONEY_WORDS.has(words[i])) continue;
-    let j = i - 1;
-    while (
-      j >= 0 &&
-      (words[j] in WORD_VALUES || ["mil", "millon", "millones", "y"].includes(words[j]))
-    ) {
-      j--;
+  let i = 0;
+  while (i < words.length) {
+    if (!isNumberWord(words[i])) {
+      i++;
+      continue;
     }
-    const seq = words.slice(j + 1, i).filter((w) => w !== "y");
-    if (seq.length === 0) continue;
-    let total = 0;
-    let current = 0;
-    for (const w of seq) {
-      if (w === "mil") {
-        total += (current || 1) * 1000;
-        current = 0;
-      } else if (w === "millon" || w === "millones") {
-        total = (total + (current || 1)) * 1_000_000;
-        current = 0;
-      } else {
-        current += WORD_VALUES[w];
-      }
+    let j = i;
+    while (j < words.length && (isNumberWord(words[j]) || (words[j] === "y" && j + 1 < words.length && isNumberWord(words[j + 1])))) {
+      j++;
     }
-    amounts.push(total + current);
+    const seq = words.slice(i, j).filter((w) => w !== "y");
+    const next = words[j] || "";
+    const prev = words[i - 1] || "";
+    i = j;
+    if (MONEY_WORDS.has(next)) {
+      amounts.push(parseSpelled(seq));
+      continue;
+    }
+    if (!seq.some(isBigWord)) continue;
+    if (seq.length === 1 && seq[0] === "mil" && next === "gracias") continue;
+    if (seq.length === 1 && (seq[0] === "cien" || seq[0] === "ciento") && (next === "por" || prev === "por")) continue;
+    amounts.push(parseSpelled(seq));
   }
   return amounts;
 }
 
 const FREE_RE = /\b(gratis|gratuit[oa]s?|sin costo|sin cargo|for free|free of charge|no charge|no cost)\b/;
 
-function allowedNumbers(input: RedactionInput): Set<string> {
-  const sources = [
-    JSON.stringify(input.facts),
-    input.templateText,
-    input.customerMessage,
-    ...input.recentTurns.map((t) => t.text),
+function addNumbers(target: Set<string>, source: string): void {
+  for (const n of numberMentions(source)) target.add(n.value);
+  // "7:00 p.m." may come back as "19 h".
+  const pm = /\b(\d{1,2})(?::\d{2})?\s*p\.?\s*m\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = pm.exec(source)) !== null) {
+    const hour = Number(m[1]);
+    if (hour >= 1 && hour < 12) target.add(String(hour + 12));
+  }
+}
+
+function withoutText(text: string, needle: string | undefined): string {
+  return needle ? text.split(needle).join(" ") : text;
+}
+
+/**
+ * `data`: numbers the business stands behind (facts, template, assistant/staff
+ * turns, business name/city). `customer`: numbers the customer wrote, accepted
+ * only outside money context so a haggled or injected price never passes.
+ * The engine echoes the customer's words as `requestedSubject` (also inside the
+ * "no contamos con ..." template), so that text is excluded from `data`.
+ */
+function allowedNumbers(input: RedactionInput): { data: Set<string>; customer: Set<string> } {
+  const { requestedSubject, ...factsData } = input.facts;
+  const data = new Set<string>();
+  for (const source of [
+    JSON.stringify(factsData),
+    withoutText(input.templateText, requestedSubject),
+    ...input.recentTurns.filter((t) => t.role !== "customer").map((t) => t.text),
     input.businessName,
     input.assistantName,
     input.city || "",
-  ];
-  const allowed = new Set<string>();
-  for (const source of sources) {
-    for (const n of numberMentions(source)) allowed.add(n.value);
-    // "7:00 p.m." may come back as "19 h".
-    const pm = /\b(\d{1,2})(?::\d{2})?\s*p\.?\s*m\b/gi;
-    let m: RegExpExecArray | null;
-    while ((m = pm.exec(source)) !== null) {
-      const hour = Number(m[1]);
-      if (hour >= 1 && hour < 12) allowed.add(String(hour + 12));
-    }
+  ]) {
+    addNumbers(data, source);
   }
-  return allowed;
+  const customer = new Set<string>();
+  for (const source of [
+    input.customerMessage,
+    requestedSubject || "",
+    ...input.recentTurns.filter((t) => t.role === "customer").map((t) => t.text),
+  ]) {
+    addNumbers(customer, source);
+  }
+  return { data, customer };
 }
 
 function templateStatesZeroPrice(templateText: string): boolean {
@@ -263,8 +330,8 @@ const CLAIMS_HUMAN: RegExp[] = [
 ];
 
 /**
- * Output guards (spec 6.4). Every price/quantity in `text` must exist in the
- * turn's data (facts, template, customer message, recent turns, business name/city).
+ * Output guards (spec 6.4). Every price/amount in `text` must come from the
+ * business data; other numbers may also come from what the customer wrote.
  */
 export function validateRedaction(text: string, input: RedactionInput): RedactionCheck {
   const clean = (text || "").trim();
@@ -274,27 +341,27 @@ export function validateRedaction(text: string, input: RedactionInput): Redactio
   const folded = fold(clean);
   if (CLAIMS_HUMAN.some((re) => re.test(folded))) return { ok: false, reason: "claims_human" };
 
-  const allowed = allowedNumbers(input);
-  const zeroAllowed = templateStatesZeroPrice(input.templateText);
+  const { data, customer } = allowedNumbers(input);
+  const zeroAllowed = templateStatesZeroPrice(withoutText(input.templateText, input.facts.requestedSubject));
   const phoneDigits = [input.facts.phone, input.facts.whatsapp]
     .map((p) => (p || "").replace(/\D/g, ""))
     .filter((d) => d.length >= 7);
 
   for (const n of numberMentions(clean)) {
     const value = Number(n.value);
-    if (n.money && value === 0) {
-      if (!zeroAllowed) return { ok: false, reason: "unknown_number" };
-      continue;
+    if (n.money) {
+      if (value === 0 ? zeroAllowed : data.has(n.value)) continue;
+      return { ok: false, reason: "unknown_number" };
     }
-    if (allowed.has(n.value)) continue;
-    if (!n.money && Number.isInteger(value) && value >= 0 && value <= 10) continue;
+    if (data.has(n.value) || customer.has(n.value)) continue;
+    if (!n.unit && Number.isInteger(value) && value >= 0 && value <= 10) continue;
     const digits = n.raw.replace(/\D/g, "");
-    if (!n.money && digits.length >= 2 && phoneDigits.some((p) => p.includes(digits))) continue;
+    if (digits.length >= 2 && phoneDigits.some((p) => p.includes(digits))) continue;
     return { ok: false, reason: "unknown_number" };
   }
 
   for (const amount of spelledMoneyAmounts(folded)) {
-    if (amount === 0 ? !zeroAllowed : !allowed.has(String(amount))) {
+    if (amount === 0 ? !zeroAllowed : !data.has(String(amount))) {
       return { ok: false, reason: "unknown_number" };
     }
   }
