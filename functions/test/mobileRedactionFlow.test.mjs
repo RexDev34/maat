@@ -233,3 +233,41 @@ test("updateAIConfig acepta assistantRedaction solo como booleano", async () => 
   assert.equal("assistantRedaction" in validateAndSanitizeAIConfig({}, "b1"), false);
   assert.throws(() => validateAndSanitizeAIConfig({ assistantRedaction: "si" }, "b1"));
 });
+
+// ------------------------------------------------------------------ I1: intentos de Gemini
+test("attempted: true siempre que se llama al redactor (ok o caida); false si no se llama", async () => {
+  const ok = spies({ granted: true, opened: false });
+  const r1 = await chooseReply({ aiConfig: { assistantRedaction: true }, engine: makeEngine(), window: ok.window, redact: ok.redact, input: INPUT });
+  assert.equal(r1.attempted, true);
+
+  const fail = spies({
+    granted: true,
+    opened: true,
+    redacted: { text: TEMPLATE, source: "template", reason: "model_error", promptTokens: 0, completionTokens: 0 },
+  });
+  const r2 = await chooseReply({ aiConfig: { assistantRedaction: true }, engine: makeEngine(), window: fail.window, redact: fail.redact, input: INPUT });
+  assert.equal(r2.attempted, true);
+
+  const denied = spies({ granted: false });
+  const r3 = await chooseReply({ aiConfig: { assistantRedaction: true }, engine: makeEngine(), window: denied.window, redact: denied.redact, input: INPUT });
+  assert.equal(r3.attempted, false);
+
+  const off = spies();
+  const r4 = await chooseReply({ aiConfig: null, engine: makeEngine(), window: off.window, redact: off.redact, input: INPUT });
+  assert.equal(r4.attempted, false);
+});
+
+test("redactionDocFields: countAttempt suma aiWindow.attempts en el mismo write", () => {
+  const existing = redactionDocFields({ redactionOn: true, source: "template", countReply: false, countAttempt: true, convExists: true });
+  assert.deepEqual(Object.keys(existing.conversation), ["aiWindow.attempts"]);
+
+  const both = redactionDocFields({ redactionOn: true, source: "ai", countReply: true, countAttempt: true, convExists: true });
+  assert.deepEqual(Object.keys(both.conversation).sort(), ["aiWindow.attempts", "aiWindow.replies"]);
+
+  const fresh = redactionDocFields({ redactionOn: true, source: "ai", countReply: true, countAttempt: true, convExists: false });
+  assert.deepEqual(Object.keys(fresh.conversation), ["aiWindow"]);
+  assert.deepEqual(Object.keys(fresh.conversation.aiWindow).sort(), ["attempts", "replies"]);
+
+  const off = redactionDocFields({ redactionOn: false, source: "template", countReply: false, countAttempt: true, convExists: true });
+  assert.deepEqual(off, { message: {}, conversation: {} });
+});

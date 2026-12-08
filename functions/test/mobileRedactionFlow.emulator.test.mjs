@@ -153,7 +153,7 @@ test("encendido y redactor ok: conversacion nueva abre ventana (startedAt sobrev
   const second = await send(bid, convId, tok, { text: "¿y los sábados?" });
   assert.equal(second.reply.text, REDACTED);
   conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
-  assert.deepEqual(conv.aiWindow, { startedAt, replies: 2 });
+  assert.deepEqual(conv.aiWindow, { startedAt, replies: 2, attempts: 2 });
   assert.equal(await aiQueriesOf(bid), 1);
   assert.deepEqual(geminiCalls, ["gemini-2.5-flash-lite", "gemini-2.5-flash-lite"]);
 
@@ -235,3 +235,55 @@ test("foto con cuota: analisis ok suma 1 respuesta; analisis fallido devuelve la
   assert.equal(await aiQueriesOf(bid), 1);
 });
 
+
+test("segunda caida del redactor dentro de 24 h: no reembolsa; la ventana queda abierta y cobrada", { skip }, async () => {
+  const bid = uid("biz");
+  await seedBusiness(bid, { aiConfig: { businessId: bid, assistantRedaction: true } });
+  const convId = uid("conv");
+  const tok = token();
+  geminiReplies["gemini-2.5-flash-lite"] = () => ({ status: 500, body: { error: { message: "boom" } } });
+  geminiCalls.length = 0;
+
+  // 1a caida: ventana abierta por este mensaje -> se devuelve y se marca aiRefundAt.
+  await send(bid, convId, tok);
+  let conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
+  assert.equal(conv.aiWindow, undefined);
+  assert.ok(conv.aiRefundAt, "aiRefundAt escrito al reembolsar");
+  assert.equal(await aiQueriesOf(bid), 0);
+
+  // 2a caida en menos de 24 h: abre (cobra) y NO reembolsa.
+  await send(bid, convId, tok, { text: "¿y los sábados?" });
+  conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
+  assert.equal(await aiQueriesOf(bid), 1);
+  assert.equal(typeof conv.aiWindow.startedAt, "number");
+  assert.equal(conv.aiWindow.replies, 0);
+  assert.equal(conv.aiWindow.attempts, 1);
+
+  // 3a: usa la ventana abierta, sin cobrar otra vez, y cuenta el intento.
+  await send(bid, convId, tok, { text: "¿y los domingos?" });
+  conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
+  assert.equal(await aiQueriesOf(bid), 1);
+  assert.equal(conv.aiWindow.attempts, 2);
+  assert.equal(geminiCalls.length, 3);
+});
+
+test("ventana con 60 intentos: plantilla sin llamar a Gemini y sin cobro", { skip }, async () => {
+  const bid = uid("biz");
+  await seedBusiness(bid, { aiConfig: { businessId: bid, assistantRedaction: true } });
+  const convId = uid("conv");
+  const tok = token();
+  // Primer mensaje crea la conversacion (redactor ok) y despues se fija el contador en 60.
+  geminiReplies["gemini-2.5-flash-lite"] = () => geminiText(REDACTED);
+  await send(bid, convId, tok);
+  await db.doc(`businesses/${bid}/conversations/${convId}`).update({ "aiWindow.attempts": 60 });
+  geminiCalls.length = 0;
+
+  const res = await send(bid, convId, tok, { text: "¿y los sábados?" });
+
+  assert.notEqual(res.reply.text, REDACTED);
+  assert.equal((await aiMessages(bid, convId)).at(-1).replySource, "template");
+  assert.deepEqual(geminiCalls, []);
+  assert.equal(await aiQueriesOf(bid), 1);
+  const conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
+  assert.equal(conv.aiWindow.attempts, 60);
+});

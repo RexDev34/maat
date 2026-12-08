@@ -736,6 +736,8 @@ export const chatSendCustomerMessage = onCall(
       let aiResult: ReplyEngineResult & { analysisFailed?: boolean };
       let replySource: ReplySource = "template";
       let countReply = false;
+      // Se llamo a Gemini dentro de la ventana (foto o redaccion): suma aiWindow.attempts.
+      let countAttempt = false;
 
       if (redactionOn && images.length > 0) {
         // Decision 5: la foto abre o usa la ventana y cuenta como 1 respuesta; sin cuota, a una persona.
@@ -747,6 +749,7 @@ export const chatSendCustomerMessage = onCall(
           const biz = await getCachedBusinessMeta(businessId);
           aiResult = buildPhotoWithoutQuotaReply(biz.name);
         } else {
+          countAttempt = true;
           try {
             aiResult = await generateCatalogGroundedReply(businessId, text, priorMsgs, customerName, images);
           } catch (err) {
@@ -803,6 +806,7 @@ export const chatSendCustomerMessage = onCall(
           aiResult = { ...engine, replyText: choice.text };
           replySource = choice.source;
           countReply = choice.source === "ai";
+          countAttempt = choice.attempted;
           releaseWindow = choice.releaseWindow;
           redactionUsage = choice.usage ?? null;
         }
@@ -812,6 +816,7 @@ export const chatSendCustomerMessage = onCall(
         redactionOn,
         source: replySource,
         countReply,
+        countAttempt,
         convExists: convSnap.exists,
       });
       Object.assign(convUpdates, docFields.conversation);

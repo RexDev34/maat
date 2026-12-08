@@ -9,10 +9,19 @@ import { adjustUsage, consumeQuota } from "../plans/usage";
  */
 export const AI_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const AI_WINDOW_MAX_REPLIES = 40;
+/**
+ * Tope de llamadas a Gemini por ventana (redaccion o foto), cuenten o no como respuesta. Acota
+ * las caidas a plantilla, que no suman `replies`. Se guarda en `aiWindow.attempts`.
+ */
+export const MAX_WINDOW_ATTEMPTS = 60;
+/** Una conversacion recibe a lo mas un reembolso de ventana por este lapso (`aiRefundAt`). */
+export const AI_REFUND_COOLDOWN_MS = AI_WINDOW_MS;
 
 export interface AIWindowState {
   startedAt: number;
   replies: number;
+  /** Ausente o invalido cuenta como 0. */
+  attempts?: number;
 }
 
 export type WindowDecision = "use" | "open" | "capped";
@@ -25,6 +34,10 @@ function asWindowState(state: unknown): AIWindowState | null {
   const { startedAt, replies } = state as Record<string, unknown>;
   if (typeof startedAt !== "number" || !Number.isFinite(startedAt)) return null;
   if (typeof replies !== "number" || !Number.isInteger(replies) || replies < 0) return null;
+  const { attempts } = state as Record<string, unknown>;
+  if (typeof attempts === "number" && Number.isInteger(attempts) && attempts > 0) {
+    return { startedAt, replies, attempts };
+  }
   return { startedAt, replies };
 }
 
@@ -34,7 +47,42 @@ export function decideAIWindow(state: unknown, nowMs: number): WindowDecision {
   if (!window) return "open";
   if (nowMs - window.startedAt >= AI_WINDOW_MS) return "open";
   if (window.replies >= AI_WINDOW_MAX_REPLIES) return "capped";
+  if ((window.attempts ?? 0) >= MAX_WINDOW_ATTEMPTS) return "capped";
   return "use";
+}
+
+function millisOf(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.getTime() : null;
+  const ts = value as { toMillis?: () => number } | null;
+  if (ts && typeof ts === "object" && typeof ts.toMillis === "function") {
+    const ms = ts.toMillis();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+/** Sin reembolso previo (o ilegible), o el ultimo fue hace 24 h o mas. */
+export function canRefundWindow(lastRefundAt: unknown, nowMs: number): boolean {
+  const last = millisOf(lastRefundAt);
+  return last === null || nowMs - last >= AI_REFUND_COOLDOWN_MS;
+}
+
+/**
+ * Se devuelve (y reembolsa) la ventana solo si sigue siendo la que se abrio en `openedAt`, nadie
+ * sumo respuestas y la conversacion no tuvo otro reembolso en las ultimas 24 h.
+ */
+export function shouldReleaseWindow(
+  rawWindow: unknown,
+  lastRefundAt: unknown,
+  openedAt: number,
+  nowMs: number
+): boolean {
+  if (!rawWindow || typeof rawWindow !== "object") return false;
+  const raw = rawWindow as Record<string, unknown>;
+  const replies = typeof raw.replies === "number" ? raw.replies : 0;
+  if (raw.startedAt !== openedAt || replies !== 0) return false;
+  return canRefundWindow(lastRefundAt, nowMs);
 }
 
 /**
@@ -131,9 +179,10 @@ export async function claimAIWindow(params: {
 
 /**
  * Deshace una ventana recien abierta cuya respuesta no se publico: la borra y reembolsa la consulta.
- * Es condicional para no devolver una ventana que otra solicitud ya esta usando: solo actua si la
- * ventana sigue siendo la que se abrio en `openedAt` y nadie ha sumado respuestas. Devuelve true si
- * la libero.
+ * Es condicional (ver shouldReleaseWindow): no devuelve una ventana que otra solicitud ya esta
+ * usando, y a lo mas una vez cada 24 h por conversacion; si ya hubo reembolso, la ventana queda
+ * abierta y cobrada (los intentos siguen acotados por MAX_WINDOW_ATTEMPTS). Al liberar escribe
+ * `aiRefundAt` en la misma transaccion. Devuelve true si la libero.
  */
 export async function releaseOpenedWindow(
   businessId: string,
@@ -142,11 +191,9 @@ export async function releaseOpenedWindow(
 ): Promise<boolean> {
   const released = await convRef.firestore.runTransaction(async (tx) => {
     const fresh = await tx.get(convRef);
-    const raw = windowOf(fresh) as Record<string, unknown> | undefined;
-    if (!raw || typeof raw !== "object") return false;
-    const replies = typeof raw.replies === "number" ? raw.replies : 0;
-    if (raw.startedAt !== openedAt || replies !== 0) return false;
-    tx.update(convRef, { aiWindow: FieldValue.delete() });
+    const lastRefundAt = fresh.exists ? fresh.get("aiRefundAt") : undefined;
+    if (!shouldReleaseWindow(windowOf(fresh), lastRefundAt, openedAt, Date.now())) return false;
+    tx.update(convRef, { aiWindow: FieldValue.delete(), aiRefundAt: FieldValue.serverTimestamp() });
     return true;
   });
   if (released) await adjustUsage(businessId, "aiQueries", -1);

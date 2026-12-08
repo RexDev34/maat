@@ -92,3 +92,40 @@ test("claimAIWindow: ventana topada → capped sin escribir", async () => {
   const r = await claimAIWindow({ businessId: "biz_x", convRef, convSnap: snap, nowMs: NOW });
   assert.deepEqual(r, { granted: false, opened: false, reason: "capped" });
 });
+
+// ------------------------------------------------------------------ I1: intentos y reembolso
+import { MAX_WINDOW_ATTEMPTS, canRefundWindow, shouldReleaseWindow } from "../lib/chat/aiWindow.js";
+
+test("MAX_WINDOW_ATTEMPTS es 60", () => {
+  assert.equal(MAX_WINDOW_ATTEMPTS, 60);
+});
+
+test("60 intentos dentro de la ventana → capped aunque haya pocas respuestas", () => {
+  assert.equal(decideAIWindow({ startedAt: NOW - HOUR, replies: 2, attempts: 60 }, NOW), "capped");
+  assert.equal(decideAIWindow({ startedAt: NOW - HOUR, replies: 2, attempts: 59 }, NOW), "use");
+  assert.equal(decideAIWindow({ startedAt: NOW - 25 * HOUR, replies: 2, attempts: 60 }, NOW), "open");
+  // intentos corruptos cuentan como 0
+  assert.equal(decideAIWindow({ startedAt: NOW - HOUR, replies: 2, attempts: "x" }, NOW), "use");
+});
+
+test("canRefundWindow: sin reembolso previo o de hace 24 h o mas → true; reciente → false", () => {
+  assert.equal(canRefundWindow(undefined, NOW), true);
+  assert.equal(canRefundWindow(null, NOW), true);
+  assert.equal(canRefundWindow({ toMillis: () => NOW - HOUR }, NOW), false);
+  assert.equal(canRefundWindow({ toMillis: () => NOW - 25 * HOUR }, NOW), true);
+  assert.equal(canRefundWindow({ toMillis: () => NOW - AI_WINDOW_MS }, NOW), true);
+  assert.equal(canRefundWindow(new Date(NOW - HOUR), NOW), false);
+  assert.equal(canRefundWindow(NOW - HOUR, NOW), false);
+  assert.equal(canRefundWindow("ayer", NOW), true);
+});
+
+test("shouldReleaseWindow: solo la ventana abierta, sin respuestas y sin reembolso en 24 h", () => {
+  const opened = NOW - 1000;
+  const win = { startedAt: opened, replies: 0, attempts: 1 };
+  assert.equal(shouldReleaseWindow(win, undefined, opened, NOW), true);
+  assert.equal(shouldReleaseWindow(win, { toMillis: () => NOW - HOUR }, opened, NOW), false);
+  assert.equal(shouldReleaseWindow(win, { toMillis: () => NOW - 25 * HOUR }, opened, NOW), true);
+  assert.equal(shouldReleaseWindow({ ...win, replies: 1 }, undefined, opened, NOW), false);
+  assert.equal(shouldReleaseWindow({ ...win, startedAt: opened - 1 }, undefined, opened, NOW), false);
+  assert.equal(shouldReleaseWindow(undefined, undefined, opened, NOW), false);
+});

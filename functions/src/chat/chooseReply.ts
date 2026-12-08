@@ -10,6 +10,8 @@ export interface ReplyChoice {
   source: ReplySource;
   /** La ventana se abrio para esta respuesta y no se publico texto redactado: hay que devolverla. */
   releaseWindow: boolean;
+  /** Se llamo a Gemini (salga ai o plantilla): suma 1 a `aiWindow.attempts`. */
+  attempted: boolean;
   /** Solo con `source === "ai"`: datos para recordAIUsageMetrics. */
   usage?: { promptTokens: number; completionTokens: number; latencyMs: number };
 }
@@ -29,7 +31,7 @@ export async function chooseReply(params: {
   input: RedactionInput;
 }): Promise<ReplyChoice> {
   const { aiConfig, engine } = params;
-  const template: ReplyChoice = { text: engine.replyText, source: "template", releaseWindow: false };
+  const template: ReplyChoice = { text: engine.replyText, source: "template", releaseWindow: false, attempted: false };
 
   if (aiConfig?.assistantRedaction !== true) return template;
   if (engine.escalateToHuman || engine.intent === "abuse") return template;
@@ -46,12 +48,13 @@ export async function chooseReply(params: {
   const startedAt = Date.now();
   const result = await params.redact(params.input);
   if (result.source !== "ai") {
-    return { ...template, releaseWindow: claim.opened };
+    return { ...template, releaseWindow: claim.opened, attempted: true };
   }
   return {
     text: result.text,
     source: "ai",
     releaseWindow: false,
+    attempted: true,
     usage: {
       promptTokens: result.promptTokens,
       completionTokens: result.completionTokens,
@@ -78,14 +81,18 @@ export function redactionDocFields(params: {
   redactionOn: boolean;
   source: ReplySource;
   countReply: boolean;
+  /** Se llamo a Gemini dentro de la ventana: suma `aiWindow.attempts` en el mismo write. */
+  countAttempt?: boolean;
   convExists: boolean;
 }): { message: Record<string, unknown>; conversation: Record<string, unknown> } {
   if (!params.redactionOn) return { message: {}, conversation: {} };
   const message = { replySource: params.source };
-  if (!params.countReply) return { message, conversation: {} };
-  const bump = FieldValue.increment(1);
-  return {
-    message,
-    conversation: params.convExists ? { "aiWindow.replies": bump } : { aiWindow: { replies: bump } },
-  };
+  const counters: Record<string, FieldValue> = {};
+  if (params.countReply) counters.replies = FieldValue.increment(1);
+  if (params.countAttempt) counters.attempts = FieldValue.increment(1);
+  if (Object.keys(counters).length === 0) return { message, conversation: {} };
+  if (!params.convExists) return { message, conversation: { aiWindow: counters } };
+  const conversation: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(counters)) conversation[`aiWindow.${k}`] = v;
+  return { message, conversation };
 }
