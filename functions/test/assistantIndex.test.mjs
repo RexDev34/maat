@@ -81,3 +81,11 @@ test("isInHomeChunk acepta solo el chunk de origen", () => {
   assert.equal(isInHomeChunk("p7", String(home), 4), true);
   assert.equal(isInHomeChunk("p7", String((home + 1) % 4), 4), false);
 });
+
+test("toIndexedProduct conserva hasta 100 valores por atributo de lista", () => {
+  const many = Array.from({ length: 150 }, (_, i) => `v${i}`);
+  const p = toIndexedProduct("p1", { name: "Funda", attributes: { modelos: many, pocos: many.slice(0, 30) } });
+  assert.equal(p.attributes.modelos.length, 100);
+  assert.equal(p.attributes.modelos[99], "v99");
+  assert.equal(p.attributes.pocos.length, 30);
+});

@@ -22,6 +22,8 @@ const ITEMS_PER_CHUNK = 800;
 const MIN_CHUNKS = 4;
 const DESCRIPTION_MAX = 300;
 const SERVICE_DESCRIPTION_MAX = 600;
+/** Valores por atributo de lista (p. ej. modelos compatibles de una funda). */
+const ATTRIBUTE_LIST_MAX = 100;
 const SENSITIVE_ATTR = ["cost", "costo", "supplier", "proveedor", "margin", "margen"];
 
 export interface IndexedProduct {
@@ -90,7 +92,7 @@ function safeAttributes(raw: unknown): Record<string, unknown> | undefined {
     } else if (Array.isArray(v)) {
       const items = v
         .filter((i) => typeof i === "string" || typeof i === "number")
-        .slice(0, 20)
+        .slice(0, ATTRIBUTE_LIST_MAX)
         .map((i) => (typeof i === "string" ? i.slice(0, 100) : i));
       if (items.length) out[k] = items;
     }
@@ -279,7 +281,13 @@ export async function seedBusinessIndex(
   await Promise.all(chunks.map((c, n) => chunksRef(businessId).doc(String(n)).set(c, { merge: true })));
   await metaRef(businessId).set({ chunkCount, ready: true, seededAt: FieldValue.serverTimestamp() }, { merge: true });
 
-  result.reconciled = await reconcileIndex(businessId, chunkCount, pageSize, opts.hooks?.afterReconcileRead);
+  try {
+    result.reconciled = await reconcileIndex(businessId, chunkCount, pageSize, opts.hooks?.afterReconcileRead);
+  } catch (err) {
+    // ready=true ya se escribio: si la reconciliacion falla, el indice puede tener datos viejos.
+    await markIndexNotReady(businessId);
+    throw err;
+  }
   if (result.reconciled) logger.info("assistantIndex: reconciliado", { businessId, reconciled: result.reconciled });
   return result;
 }

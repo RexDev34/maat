@@ -204,3 +204,23 @@ test("dry-run no escribe", { skip }, async () => {
   assert.equal(r.products, 3);
   assert.equal((await db.doc(`assistantIndex/${bid}`).get()).exists, false);
 });
+
+test("si la reconciliacion falla despues de ready=true, el indice vuelve a ready=false y el error sube", { skip }, async () => {
+  cache.clearServerCache();
+  const bid = bizId();
+  await seedProducts(bid, 5);
+  await assert.rejects(
+    () =>
+      idx.seedBusinessIndex(bid, {
+        hooks: {
+          afterReconcileRead: async () => {
+            throw new Error("reconciliacion rota");
+          },
+        },
+      }),
+    /reconciliacion rota/
+  );
+  const meta = (await db.doc(`assistantIndex/${bid}`).get()).data();
+  assert.equal(meta.ready, false);
+  assert.equal((await idx.readAssistantIndex(bid)).hasIndex, false);
+});
