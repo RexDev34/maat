@@ -38,8 +38,9 @@ choque entre esa especificacion, los skills `maat-rewards-*` y el codigo existen
 - **Registros en solo lectura** (`overLimit: true`) siguen pudiendo: descontar stock por venta y borrarse
   si el dueno decide liberar espacio.
 - **Prueba**: el modal se ofrece al terminar el registro; "Ahora no" no consume la prueba.
-- **Consulta de IA** = cada llamada al modelo hecha para el negocio: respuesta de IA en el chat con clientes y
-  copiloto del dueno. La IA de decisiones es por reglas (no llama al modelo) y no consume cuota.
+- **Consulta de IA (chat con clientes)** = una ventana de 24 h por conversacion desde la primera respuesta cobrada;
+  hasta 40 respuestas redactadas por ventana. Copiloto: una consulta por solicitud. Fecha 2026-12-07. La IA de
+  decisiones es por reglas (no llama al modelo) y no consume cuota.
 - **Una cuenta = un tenant**: un dueno que ya tiene negocio no puede crear otro tenant por onboarding; los
   negocios adicionales son sucursales (`POST /api/branches`) y cuentan contra `branches`.
 - **Avisos persistentes**: los limites de una sola unidad (el dueno, la sucursal principal, una caja en Free) no
