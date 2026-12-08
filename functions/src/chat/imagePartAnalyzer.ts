@@ -1,6 +1,6 @@
-import { applicationDefault, getApps } from "firebase-admin/app";
 import { CHAT_LIMITS } from "../shared/constants";
 import { invalidArgumentError } from "../shared/errors";
+import { callGemini } from "../shared/gemini";
 import { recordAIUsageMetrics } from "../shared/usage";
 import {
   BusinessMetaRecord,
@@ -143,48 +143,6 @@ export function toPersistedImageAttachments(
       ...(img.height ? { height: img.height } : {}),
       ...(img.sizeBytes ? { sizeBytes: img.sizeBytes } : {}),
     }));
-}
-
-async function resolveVertexAccessToken(): Promise<{
-  token: string;
-  projectId: string;
-} | null> {
-  const projectId =
-    process.env.GCLOUD_PROJECT ||
-    process.env.GOOGLE_CLOUD_PROJECT ||
-    process.env.GCP_PROJECT ||
-    (getApps()[0]?.options?.projectId as string | undefined) ||
-    "maat-business-platform";
-
-  try {
-    const cred = applicationDefault();
-    const tokenObj = await cred.getAccessToken();
-    if (tokenObj?.access_token) {
-      return { token: tokenObj.access_token, projectId };
-    }
-  } catch {
-    // Fall through to metadata server
-  }
-
-  try {
-    const resp = await fetch(
-      "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
-      {
-        headers: { "Metadata-Flavor": "Google" },
-        signal: AbortSignal.timeout(3000),
-      }
-    );
-    if (resp.ok) {
-      const json = (await resp.json()) as { access_token?: string };
-      if (json.access_token) {
-        return { token: json.access_token, projectId };
-      }
-    }
-  } catch {
-    // Not on GCP or metadata unreachable
-  }
-
-  return null;
 }
 
 function buildVisionPrompt(params: {
@@ -351,7 +309,6 @@ async function callGeminiVisionWithWebSearch(params: {
   images: IncomingChatImage[];
   prompt: string;
 }): Promise<any> {
-  const model = "gemini-2.5-flash";
   const imageParts = params.images.map((img) => ({
     inlineData: {
       mimeType: img.mimeType,
@@ -359,81 +316,15 @@ async function callGeminiVisionWithWebSearch(params: {
     },
   }));
 
-  const geminiApiKey = (
-    process.env.GEMINI_API_KEY ||
-    process.env.GOOGLE_AI_API_KEY ||
-    ""
-  ).trim();
-
-  // 1. Primary path: Gemini Developer API (includes 1,500 free Google Search Grounding RPD)
-  if (geminiApiKey) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-      geminiApiKey
-    )}`;
-    const body = {
-      contents: [
-        {
-          role: "user",
-          parts: [{ text: params.prompt }, ...imageParts],
-        },
-      ],
-      tools: [{ google_search: {} }],
-      generationConfig: {
-        temperature: 0.2,
-        maxOutputTokens: 700,
-      },
-    };
-    const resp = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(35_000),
-    });
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => "");
-      throw new Error(`Gemini API HTTP ${resp.status}: ${errText.slice(0, 240)}`);
-    }
-    return await resp.json();
-  }
-
-  // 2. Automatic fallback: Vertex AI Gemini 2.5 Flash via Cloud Function service account ADC
-  const auth = await resolveVertexAccessToken();
-  if (!auth) {
-    throw new Error("No hay credenciales configuradas para Gemini API ni Vertex AI.");
-  }
-
-  const vertexEndpoint = `https://us-central1-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(
-    auth.projectId
-  )}/locations/us-central1/publishers/google/models/${model}:generateContent`;
-
-  const vertexBody = {
-    contents: [
-      {
-        role: "user",
-        parts: [{ text: params.prompt }, ...imageParts],
-      },
-    ],
+  const result = await callGemini({
+    model: "gemini-2.5-flash",
+    contents: [{ role: "user", parts: [{ text: params.prompt }, ...imageParts] }],
     tools: [{ googleSearch: {} }],
-    generationConfig: {
-      temperature: 0.2,
-      maxOutputTokens: 700,
-    },
-  };
-
-  const resp = await fetch(vertexEndpoint, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${auth.token}`,
-    },
-    body: JSON.stringify(vertexBody),
-    signal: AbortSignal.timeout(35_000),
+    temperature: 0.2,
+    maxOutputTokens: 700,
+    timeoutMs: 35_000,
   });
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => "");
-    throw new Error(`Vertex AI HTTP ${resp.status}: ${errText.slice(0, 240)}`);
-  }
-  return await resp.json();
+  return result.raw;
 }
 
 function formatMxn(amount: number): string {
