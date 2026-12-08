@@ -31,12 +31,12 @@ const securityHeaders = [
       "frame-ancestors 'none'",
       "object-src 'none'",
       "form-action 'self' https://checkout.stripe.com",
-      `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://js.stripe.com https://apis.google.com https://maps.googleapis.com https://unpkg.com`,
+      `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""} https://js.stripe.com https://apis.google.com https://maps.googleapis.com https://unpkg.com https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
       "font-src 'self' data: https://fonts.gstatic.com",
       "img-src 'self' data: blob: https://firebasestorage.googleapis.com https://storage.googleapis.com https://lh3.googleusercontent.com https://*.tile.openstreetmap.org https://maps.gstatic.com https://maps.googleapis.com",
-      `connect-src 'self'${isDev ? " ws: http:" : ""} https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net wss://*.firebaseio.com https://api.stripe.com https://nominatim.openstreetmap.org`,
-      "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://*.firebaseapp.com",
+      `connect-src 'self'${isDev ? " ws: http:" : ""} https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net wss://*.firebaseio.com https://api.stripe.com https://nominatim.openstreetmap.org https://www.google.com/recaptcha/`,
+      "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://*.firebaseapp.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/",
       ...(isDev ? [] : ["upgrade-insecure-requests"]),
     ]
       .filter(Boolean)

@@ -9,7 +9,6 @@ export type MessageContentType = 'text' | 'product_card' | 'service_card' | 'sys
 export type MessageDeliveryStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed' | 'rejected_stale';
 
 export type SupportedGeminiModel =
-  | 'gemini-2.5-flash-lite'
   | 'gemini-3.5-flash-lite'
   | 'gemini-3.8-flash';
 

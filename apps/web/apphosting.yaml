@@ -105,3 +105,21 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  # App Check para la web: obligatorio en Firebase AI Logic (si falta, Gemini responde 401).
+  # La clave de sitio es publica. PROVIDER: "enterprise" (reCAPTCHA Enterprise, por defecto) o "v3".
+  - variable: NEXT_PUBLIC_FIREBASE_APP_CHECK_KEY
+    value: "6LdP90EuAAAAAJyYFuQq2lwtQZvYJwr1ynMBSmTT"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_APP_CHECK_PROVIDER
+    value: "enterprise"
+    availability:
+      - BUILD
+      - RUNTIME
+  # Backend de Firebase AI Logic: Vertex AI (global) usa la cuenta Blaze existente con Gemini 3.5/3.8.
+  - variable: NEXT_PUBLIC_FIREBASE_AI_BACKEND
+    value: "VERTEX_AI"
+    availability:
+      - BUILD
+      - RUNTIME

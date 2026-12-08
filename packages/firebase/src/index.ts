@@ -34,12 +34,12 @@ export function initFirebase() {
   }
 
   const app = getApps()[0];
-  const backendMode = process.env.NEXT_PUBLIC_FIREBASE_AI_BACKEND || 'GOOGLE_AI';
+  const backendMode = process.env.NEXT_PUBLIC_FIREBASE_AI_BACKEND || 'VERTEX_AI';
   const ai = getAI(app, {
     backend:
-      backendMode === 'VERTEX_AI'
-        ? new VertexAIBackend('us-central1')
-        : new GoogleAIBackend(),
+      backendMode === 'GOOGLE_AI'
+        ? new GoogleAIBackend()
+        : new VertexAIBackend('global'),
   });
 
   return {

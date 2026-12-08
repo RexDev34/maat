@@ -6,7 +6,7 @@ import {
   Schema,
   FunctionDeclaration,
   FunctionDeclarationsTool,
-  ObjectSchemaInterface,
+  ObjectSchema,
   Content,
   Part,
 } from "firebase/ai";
@@ -38,12 +38,14 @@ import {
 } from "@maat/core";
 
 export function getFirebaseAIInstance() {
-  const backendPref = process.env.NEXT_PUBLIC_FIREBASE_AI_BACKEND || "GOOGLE_AI";
+  const backendPref = process.env.NEXT_PUBLIC_FIREBASE_AI_BACKEND || "VERTEX_AI";
   const backend =
-    backendPref === "VERTEX_AI"
-      ? new VertexAIBackend("global")
-      : new GoogleAIBackend();
-  return getAI(app, { backend });
+    backendPref === "GOOGLE_AI"
+      ? new GoogleAIBackend()
+      : new VertexAIBackend("global");
+  // Limited-use App Check tokens: short lived, and single use once replay
+  // protection is turned on for AI Logic in the Firebase console.
+  return getAI(app, { backend, useLimitedUseAppCheckTokens: true });
 }
 
 /** Google responde 404/403 cuando el proyecto no puede usar un modelo (retirado o restringido). */
@@ -67,8 +69,8 @@ export function generationConfigFor(
 
 function defineObjectParameters(
   params: Parameters<typeof Schema.object>[0]
-): ObjectSchemaInterface {
-  return Schema.object(params) as unknown as ObjectSchemaInterface;
+): ObjectSchema {
+  return Schema.object(params);
 }
 
 export const CUSTOMER_TOOL_DECLARATIONS: Record<CustomerToolName, FunctionDeclaration> = {
