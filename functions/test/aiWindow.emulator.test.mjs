@@ -13,10 +13,10 @@ const require = createRequire(import.meta.url);
 const ON_EMULATOR = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 const skip = ON_EMULATOR ? false : "requiere el emulador de Firestore (firebase emulators:exec)";
 
-let db, aiWindow, plans;
+let db, FieldValue, aiWindow, plans;
 if (ON_EMULATOR) {
   process.env.GCLOUD_PROJECT = "demo-maat";
-  db = require("../lib/shared/firestore.js").db;
+  ({ db, FieldValue } = require("../lib/shared/firestore.js"));
   aiWindow = require("../lib/chat/aiWindow.js");
   plans = require("../lib/shared/plans/index.js");
 }
@@ -155,12 +155,49 @@ test("releaseOpenedWindow reembolsa la consulta y borra la ventana", { skip }, a
   await seedTenant(bid, "starter");
   const convRef = convRefOf(bid, uid("conv"));
   await convRef.set({ status: "open" });
-  const opened = await aiWindow.claimAIWindow({ businessId: bid, convRef, convSnap: await convRef.get(), nowMs: Date.now() });
+  const nowMs = Date.now();
+  const opened = await aiWindow.claimAIWindow({ businessId: bid, convRef, convSnap: await convRef.get(), nowMs });
   assert.equal(opened.opened, true);
   assert.equal(await aiQueriesOf(bid), 1);
 
-  await aiWindow.releaseOpenedWindow(bid, convRef);
+  const released = await aiWindow.releaseOpenedWindow(bid, convRef, nowMs);
 
+  assert.equal(released, true);
   assert.equal(await aiQueriesOf(bid), 0);
-  assert.equal((await convRef.get()).get("aiWindow"), undefined);
+  const after = await convRef.get();
+  assert.equal(after.get("aiWindow"), undefined);
+  assert.equal(after.get("status"), "open");
+});
+
+test("releaseOpenedWindow no reembolsa si otra solicitud ya uso la ventana (replies > 0)", { skip }, async () => {
+  const bid = uid("biz");
+  await seedTenant(bid, "starter");
+  const convRef = convRefOf(bid, uid("conv"));
+  await convRef.set({ status: "open" });
+  const nowMs = Date.now();
+  await aiWindow.claimAIWindow({ businessId: bid, convRef, convSnap: await convRef.get(), nowMs });
+  await convRef.update({ "aiWindow.replies": FieldValue.increment(1) });
+
+  const released = await aiWindow.releaseOpenedWindow(bid, convRef, nowMs);
+
+  assert.equal(released, false);
+  assert.equal(await aiQueriesOf(bid), 1);
+  assert.deepEqual((await convRef.get()).get("aiWindow"), { startedAt: nowMs, replies: 1 });
+});
+
+test("releaseOpenedWindow no toca una ventana distinta (startedAt no coincide) ni una ausente", { skip }, async () => {
+  const bid = uid("biz");
+  await seedTenant(bid, "starter");
+  const nowMs = Date.now();
+  const convRef = convRefOf(bid, uid("conv"));
+  await convRef.set({ aiWindow: { startedAt: nowMs - 5_000, replies: 0 } });
+
+  assert.equal(await aiWindow.releaseOpenedWindow(bid, convRef, nowMs), false);
+  assert.deepEqual((await convRef.get()).get("aiWindow"), { startedAt: nowMs - 5_000, replies: 0 });
+
+  const empty = convRefOf(bid, uid("conv"));
+  await empty.set({ status: "open" });
+  assert.equal(await aiWindow.releaseOpenedWindow(bid, empty, nowMs), false);
+  assert.equal((await empty.get()).exists, true);
+  assert.equal(await aiQueriesOf(bid), 0);
 });

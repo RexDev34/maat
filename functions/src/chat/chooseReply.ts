@@ -1,0 +1,91 @@
+import { FieldValue } from "firebase-admin/firestore";
+import type { AIConfig } from "../shared/ai-chat-types";
+import type { ReplyEngineResult, ReplyIntent } from "./mobileReplyEngine";
+import type { RedactionInput, RedactionResult } from "./replyRedactor";
+
+export type ReplySource = "ai" | "template";
+
+export interface ReplyChoice {
+  text: string;
+  source: ReplySource;
+  /** La ventana se abrio para esta respuesta y no se publico texto redactado: hay que devolverla. */
+  releaseWindow: boolean;
+  /** Solo con `source === "ai"`: datos para recordAIUsageMetrics. */
+  usage?: { promptTokens: number; completionTokens: number; latencyMs: number };
+}
+
+/**
+ * Elige entre la respuesta redactada y la plantilla del motor. Logica pura e inyectable:
+ * `window` reclama (o reutiliza) la ventana de 24 h y `redact` llama al redactor.
+ * - Interruptor apagado, insulto o escalacion: plantilla, sin tocar la ventana.
+ * - Sin cuota o error al reclamar: plantilla.
+ * - El redactor cae a plantilla: si la ventana se abrio para este mensaje, se marca para liberarla.
+ */
+export async function chooseReply(params: {
+  aiConfig: Pick<AIConfig, "assistantRedaction"> | null;
+  engine: ReplyEngineResult;
+  window: () => Promise<{ granted: boolean; opened: boolean }>;
+  redact: (input: RedactionInput) => Promise<RedactionResult>;
+  input: RedactionInput;
+}): Promise<ReplyChoice> {
+  const { aiConfig, engine } = params;
+  const template: ReplyChoice = { text: engine.replyText, source: "template", releaseWindow: false };
+
+  if (aiConfig?.assistantRedaction !== true) return template;
+  if (engine.escalateToHuman || engine.intent === "abuse") return template;
+
+  let claim: { granted: boolean; opened: boolean };
+  try {
+    claim = await params.window();
+  } catch (err) {
+    console.error("[chooseReply] claimAIWindow fallo; se usa plantilla:", (err as Error)?.message || err);
+    return template;
+  }
+  if (!claim.granted) return template;
+
+  const startedAt = Date.now();
+  const result = await params.redact(params.input);
+  if (result.source !== "ai") {
+    return { ...template, releaseWindow: claim.opened };
+  }
+  return {
+    text: result.text,
+    source: "ai",
+    releaseWindow: false,
+    usage: {
+      promptTokens: result.promptTokens,
+      completionTokens: result.completionTokens,
+      latencyMs: Date.now() - startedAt,
+    },
+  };
+}
+
+/**
+ * Spec 6.6: la consulta de folio se redacta solo si ya hay ventana activa; no abre una nueva.
+ */
+export function allowsNewWindow(intent: ReplyIntent): boolean {
+  return intent !== "folio";
+}
+
+/**
+ * Campos extra para el mensaje de la IA y la conversacion. Con el interruptor apagado no agrega
+ * nada (documentos identicos a hoy). La cuenta de la ventana usa increment: nunca reescribe
+ * `aiWindow` completo desde un snapshot viejo.
+ * - Conversacion existente (batch.update): ruta punteada `aiWindow.replies`.
+ * - Conversacion nueva (batch.set con merge): mapa anidado, que merge combina con `startedAt`.
+ */
+export function redactionDocFields(params: {
+  redactionOn: boolean;
+  source: ReplySource;
+  countReply: boolean;
+  convExists: boolean;
+}): { message: Record<string, unknown>; conversation: Record<string, unknown> } {
+  if (!params.redactionOn) return { message: {}, conversation: {} };
+  const message = { replySource: params.source };
+  if (!params.countReply) return { message, conversation: {} };
+  const bump = FieldValue.increment(1);
+  return {
+    message,
+    conversation: params.convExists ? { "aiWindow.replies": bump } : { aiWindow: { replies: bump } },
+  };
+}

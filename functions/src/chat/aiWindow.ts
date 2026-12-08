@@ -114,8 +114,26 @@ export async function claimAIWindow(params: {
   return { granted: false, opened: false };
 }
 
-/** Deshace una ventana recien abierta cuya respuesta no se publico: reembolsa y la borra. */
-export async function releaseOpenedWindow(businessId: string, convRef: DocumentReference): Promise<void> {
-  await adjustUsage(businessId, "aiQueries", -1);
-  await convRef.update({ aiWindow: FieldValue.delete() });
+/**
+ * Deshace una ventana recien abierta cuya respuesta no se publico: la borra y reembolsa la consulta.
+ * Es condicional para no devolver una ventana que otra solicitud ya esta usando: solo actua si la
+ * ventana sigue siendo la que se abrio en `openedAt` y nadie ha sumado respuestas. Devuelve true si
+ * la libero.
+ */
+export async function releaseOpenedWindow(
+  businessId: string,
+  convRef: DocumentReference,
+  openedAt: number
+): Promise<boolean> {
+  const released = await convRef.firestore.runTransaction(async (tx) => {
+    const fresh = await tx.get(convRef);
+    const raw = windowOf(fresh) as Record<string, unknown> | undefined;
+    if (!raw || typeof raw !== "object") return false;
+    const replies = typeof raw.replies === "number" ? raw.replies : 0;
+    if (raw.startedAt !== openedAt || replies !== 0) return false;
+    tx.update(convRef, { aiWindow: FieldValue.delete() });
+    return true;
+  });
+  if (released) await adjustUsage(businessId, "aiQueries", -1);
+  return released;
 }

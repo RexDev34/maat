@@ -49,6 +49,8 @@ export interface AIConfig {
   businessInstructions: string;
   greetingMessage: string;
   fallbackMessage: string;
+  /** Chat de la app: redactar respuestas con IA (ventana de 24 h por conversacion). Default false. */
+  assistantRedaction?: boolean;
   createdAt: any;
   updatedAt: any;
   updatedBy?: string;

@@ -541,8 +541,29 @@ export function buildImageAnalysisReply(params: {
   };
 }
 
+export const PHOTO_WITHOUT_QUOTA_TEXT = "Recibí tu foto, alguien del equipo te cotiza en un momento.";
+export const PHOTO_WITHOUT_QUOTA_HANDOFF = "Foto recibida sin consultas de IA disponibles.";
+
+/**
+ * Decision 5 (asistente natural): con el interruptor encendido y sin consultas de IA, la foto no se
+ * analiza; se responde con texto fijo y la conversacion pasa a una persona.
+ */
+export function buildPhotoWithoutQuotaReply(businessNameRaw?: string | null): ReplyEngineResult {
+  const businessName = (businessNameRaw || "nuestro negocio").trim();
+  return {
+    replyText: PHOTO_WITHOUT_QUOTA_TEXT,
+    businessName,
+    assistantName: formatAssistantDisplayName(businessName),
+    intent: "open",
+    facts: { intent: "open", currency: "MXN" },
+    escalateToHuman: true,
+    handoffReason: PHOTO_WITHOUT_QUOTA_HANDOFF,
+  };
+}
+
 /**
  * End-to-end multimodal part identification + live external web search + local catalog cross-check.
+ * `analysisFailed` marca la respuesta de respaldo (el modelo no contesto); no se guarda en ningun doc.
  */
 export async function analyzePartImagesAndQuote(params: {
   businessId: string;
@@ -552,7 +573,7 @@ export async function analyzePartImagesAndQuote(params: {
   images: IncomingChatImage[];
   products: CatalogProductRecord[];
   services: PublicServiceRecord[];
-}): Promise<ReplyEngineResult> {
+}): Promise<ReplyEngineResult & { analysisFailed?: boolean }> {
   const startedAt = Date.now();
   const businessName = (params.business.name || "nuestro negocio").trim();
   const assistantName = formatAssistantDisplayName(businessName);
@@ -608,6 +629,7 @@ export async function analyzePartImagesAndQuote(params: {
           },
         ],
       },
+      analysisFailed: true,
     };
   }
 }
