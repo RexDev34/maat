@@ -1,0 +1,29 @@
+{
+  "customerName": "Victor Cabrera",
+  "cases": [
+    {
+      "query": "hola buenas tardes cual es su horario y direccion?",
+      "replyText": "¡Claro que sí, Victor!\n\nNuestro horario en Maat Service es:\n\nLunes: 9:00 a.m. a 7:00 p.m.\nMartes: 9:00 a.m. a 7:00 p.m.\nMiércoles: 9:00 a.m. a 7:00 p.m.\nJueves: 9:00 a.m. a 7:00 p.m.\nViernes: 9:00 a.m. a 7:00 p.m.\nSábado: 10:00 a.m. a 3:00 p.m.\nDomingo: Cerrado\n\nEstamos ubicados en Calle de la Grieta, Playas de Tijuana Secc Jardines del Sol."
+    },
+    {
+      "query": "tienes pantalla para s26 ultra y que precio tiene?",
+      "replyText": "¡Sí, claro, Victor!\nContamos con pantalla s26 ultra disponible:\n\n- Pantalla Samsung S26 Ultra S948 Incell - $1,380 MXN\n- Pantalla Samsung S26 Ultra S948 OLED - $2,650 MXN\n\nCalidad:\n- Incell\n- OLED\n\nColor:\n- Negro\n- Blanco\n\nMarco:\n- Con marco\n\nCompatibilidad:\n- S948U\n- S948F\n- S948U1\n- S948M\n\nCuenta con 30 días de garantía.\n\n¿Te gustaría apartarlo o necesitas también el servicio de instalación?"
+    },
+    {
+      "query": "tienen bateria para iphone 17 pro max?",
+      "replyText": "Lo sentimos, Victor, por el momento no contamos con Batería iPhone 17 Pro Max disponible, puedes preguntar de nuevo en un par de días y esperamos poder contar con ello pronto.\n\n¿Hay algo más con lo que pueda ayudarte?"
+    },
+    {
+      "query": "ok me interesa la oled, cuanto cobran por instalarla y cuanto tardan?",
+      "replyText": "¡Claro que sí, Victor!\n\nEl servicio de Instalación de Pantalla tiene un costo de $250 MXN hasta $600 MXN y tiene una duración estimada de 60 a 90 min.\n\nLa garantía varía dependiendo si proporcionamos la pieza nosotros o tú la traes a instalación.\n\nSi deseas un precio exacto o confirmar detalles, puedes hablar directamente con nuestro personal."
+    },
+    {
+      "query": "aceptan pagos a meses sin intereses con tarjeta de credito?",
+      "replyText": "¡Con gusto te ayudo, Victor! Puedo apoyarte con productos, servicios, horarios, dirección o el estado de tu servicio con tu número de folio. Si tu consulta es sobre otro tema o prefieres atención directa, puedes hablar con nuestro personal."
+    },
+    {
+      "query": "que productos y servicios tienen?",
+      "replyText": "¡Claro que sí, Victor! Esto es lo que ofrecemos en Maat Service:\n\nProductos disponibles:\n- Pantalla Samsung S26 Ultra S948 OLED - $2,650 MXN\n- Pantalla Samsung S26 Ultra S948 Incell - $1,380 MXN\n- Samsung S24 Ultra S928 - $2,010 MXN\n- Samsung S25 Ultra S938 - $2,030 MXN\n- iPhone 15 Display Autoprogramable - $1,300 MXN\n\nServicios disponibles:\n- Instalación de Pantalla: de $250 MXN a $600 MXN (duración estimada: 60 a 90 min)\n\n¿Buscas algún producto o servicio en específico?"
+    }
+  ]
+}

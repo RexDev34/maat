@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   formatBusinessHoursLines,
@@ -280,4 +281,95 @@ test("open question outside catalog responds helpfully and offers request_human 
 
   assert.match(res.replyText, /Victor/);
   assert.ok(res.metadata?.actions?.some((a) => a.type === "request_human"));
+});
+
+const gen = (userQuery, extra = {}) =>
+  generateStructuredReply({
+    business: SAMPLE_BUSINESS,
+    userQuery,
+    customerName: "Victor",
+    products: SAMPLE_PRODUCTS,
+    services: SAMPLE_SERVICES,
+    ...extra,
+  });
+
+test("facts: horario devuelve intent business_info y hoursLines", () => {
+  const r = gen("a qué hora abren");
+  assert.equal(r.intent, "business_info");
+  assert.equal(r.facts.intent, "business_info");
+  assert.equal(r.facts.hoursLines.length, 7);
+  assert.equal(r.facts.customerFirstName, "Victor");
+  assert.equal(r.facts.currency, "MXN");
+});
+
+test("facts: producto encontrado incluye nombre y precio", () => {
+  const r = gen("tienes pantalla para s26 ultra y que precio tiene?");
+  assert.equal(r.intent, "products");
+  const fixture = SAMPLE_PRODUCTS.find((p) => p.name === r.facts.products[0].name);
+  assert.ok(fixture);
+  assert.equal(r.facts.products[0].price, fixture.price);
+  assert.equal(r.facts.products[0].inStock, true);
+  assert.ok(r.facts.requestedSubject);
+});
+
+test("facts: producto sin existencia marca inStock false", () => {
+  const r = gen("tienen bateria para iphone 17 pro max?");
+  assert.equal(r.intent, "products");
+  assert.equal(r.facts.products[0].inStock, false);
+});
+
+test("facts: insulto devuelve intent abuse sin productos", () => {
+  const r = gen("eres un idiota");
+  assert.equal(r.intent, "abuse");
+  assert.equal(r.facts.products, undefined);
+});
+
+test("facts: servicio devuelve intent services con precio y rango", () => {
+  const r = gen("ok me interesa la oled, cuanto cobran por instalarla y cuanto tardan?");
+  assert.equal(r.intent, "services");
+  assert.equal(r.facts.services[0].price, 250);
+  assert.equal(r.facts.services[0].priceMax, 600);
+});
+
+test("facts: saludo, gracias, despedida y fallback", () => {
+  assert.equal(gen("hola").intent, "greeting");
+  assert.equal(gen("muchas gracias").intent, "thanks");
+  assert.equal(gen("adios").intent, "goodbye");
+  assert.equal(gen("aceptan pagos a meses sin intereses con tarjeta de credito?").intent, "open");
+  assert.equal(gen("quiero saber el estado de mi servicio").intent, "folio_prompt");
+});
+
+test("facts: folio devuelve order con folio y status", () => {
+  const found = formatServiceOrderReply({
+    customerName: "Victor",
+    businessName: "Maat Service",
+    requestedFolio: "OS-000142",
+    order: { folio: "OS-000142", status: "LISTO", serviceName: "Cambio de Display", assetName: "iPhone 15" },
+  });
+  assert.equal(found.intent, "folio");
+  assert.equal(found.facts.order.folio, "OS-000142");
+  assert.equal(found.facts.order.status, "LISTO");
+  const missing = formatServiceOrderReply({
+    customerName: "Victor",
+    businessName: "Maat Service",
+    requestedFolio: "OS-000999",
+    order: null,
+  });
+  assert.equal(missing.intent, "folio");
+  assert.equal(missing.facts.order, null);
+});
+
+test("paridad: replyText no cambia", () => {
+  const fx = JSON.parse(readFileSync(new URL("./fixtures/reply-parity.json", import.meta.url), "utf8"));
+  assert.equal(fx.cases.length, 6);
+  for (const c of fx.cases) {
+    const r = generateStructuredReply({
+      business: SAMPLE_BUSINESS,
+      userQuery: c.query,
+      customerName: fx.customerName,
+      products: SAMPLE_PRODUCTS,
+      services: SAMPLE_SERVICES,
+    });
+    assert.equal(r.replyText, c.replyText, c.query);
+  }
 });

@@ -644,6 +644,8 @@ export function buildImageAnalysisReply(params: {
     replyText: lines.join("\n"),
     businessName,
     assistantName,
+    intent: "open",
+    facts: { intent: "open", currency: "MXN" },
     metadata,
   };
 }
@@ -705,6 +707,8 @@ export async function analyzePartImagesAndQuote(params: {
         `Puedes compartir la foto directamente con nuestro técnico para darte una cotización precisa de inmediato.`,
       businessName,
       assistantName,
+      intent: "open",
+      facts: { intent: "open", currency: "MXN" },
       metadata: {
         actions: [
           {

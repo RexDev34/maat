@@ -101,8 +101,51 @@ export interface PriorMessageLike {
   text?: string;
 }
 
+export type ReplyIntent =
+  | "abuse"
+  | "business_info"
+  | "folio_prompt"
+  | "folio"
+  | "greeting"
+  | "smalltalk"
+  | "thanks"
+  | "goodbye"
+  | "catalog_both"
+  | "services"
+  | "products"
+  | "open";
+
+/** Structured data behind a reply, so a redactor can rephrase it without inventing facts. */
+export interface ReplyFacts {
+  intent: ReplyIntent;
+  customerFirstName?: string;
+  hoursLines?: string[];
+  address?: string;
+  phone?: string;
+  whatsapp?: string;
+  products?: Array<{
+    name: string;
+    price?: number | null;
+    inStock?: boolean;
+    warranty?: string | null;
+    attributes?: string[];
+  }>;
+  services?: Array<{
+    name: string;
+    price?: number | null;
+    priceMax?: number | null;
+    priceType?: string | null;
+    duration?: string | null;
+  }>;
+  order?: { folio: string; status: string; dates?: string[]; amounts?: number[] } | null;
+  requestedSubject?: string;
+  currency: string;
+}
+
 export interface ReplyEngineResult {
   replyText: string;
+  intent: ReplyIntent;
+  facts: ReplyFacts;
   businessName: string;
   assistantName: string;
   metadata?: ChatMessageMetadata;
@@ -398,12 +441,20 @@ export function formatServiceOrderReply(params: {
   const nameComma = firstName ? `, ${firstName}` : "";
   const businessName = params.businessName || "nuestro negocio";
   const assistantName = formatAssistantDisplayName(businessName);
+  const folioFacts = (order: ReplyFacts["order"]): ReplyFacts => ({
+    intent: "folio",
+    ...(firstName ? { customerFirstName: firstName } : {}),
+    order,
+    currency: "MXN",
+  });
 
   if (!params.order) {
     return {
       replyText: `Lo sentimos${nameComma}, el servicio con número de folio ${params.requestedFolio} no existe o tu garantía ha caducado.`,
       businessName,
       assistantName,
+      intent: "folio",
+      facts: folioFacts(null),
       metadata: {
         actions: [{ type: "request_human", label: "Hablar con un técnico / personal" }],
       },
@@ -418,6 +469,7 @@ export function formatServiceOrderReply(params: {
     (order.assetName || "").trim() ||
     "Servicio registrado";
   const assetLabel = (order.assetName || "").trim() || "tu servicio";
+  const orderFacts = folioFacts({ folio: order.folio, status: order.status });
 
   if (CANCELLED_STATUSES.has(statusKey)) {
     const lines = [
@@ -436,6 +488,8 @@ export function formatServiceOrderReply(params: {
       replyText: lines.join("\n"),
       businessName,
       assistantName,
+      intent: "folio",
+      facts: orderFacts,
       metadata: {
         actions: [{ type: "request_human", label: "Hablar con un técnico / personal" }],
       },
@@ -455,6 +509,8 @@ export function formatServiceOrderReply(params: {
       replyText: lines.join("\n"),
       businessName,
       assistantName,
+      intent: "folio",
+      facts: orderFacts,
     };
   }
 
@@ -471,6 +527,8 @@ export function formatServiceOrderReply(params: {
       replyText: lines.join("\n"),
       businessName,
       assistantName,
+      intent: "folio",
+      facts: orderFacts,
     };
   }
 
@@ -488,6 +546,8 @@ export function formatServiceOrderReply(params: {
     replyText: lines.join("\n"),
     businessName,
     assistantName,
+    intent: "folio",
+    facts: orderFacts,
   };
 }
 
@@ -1057,6 +1117,40 @@ function extractRequestedSubject(rawQuery: string, tokens: string[]): string {
   return tokens.join(" ");
 }
 
+function productFact(p: CatalogProductRecord): NonNullable<ReplyFacts["products"]>[number] {
+  const fact: NonNullable<ReplyFacts["products"]>[number] = {
+    name: (p.name || "Producto").trim() || "Producto",
+    price: typeof p.price === "number" ? p.price : Number(p.price || 0),
+  };
+  if (typeof p.stock === "number") fact.inStock = p.stock > 0;
+  const warranty =
+    typeof p.warranty === "string" && p.warranty.trim()
+      ? p.warranty.trim()
+      : typeof p.warrantyDays === "number" && p.warrantyDays > 0
+      ? `Cuenta con ${p.warrantyDays} días de garantía.`
+      : null;
+  if (warranty) fact.warranty = warranty;
+  const attributes = collectDynamicAttributeBlocks([p]).filter((l) => l.trim().length > 0);
+  if (attributes.length > 0) fact.attributes = attributes;
+  return fact;
+}
+
+function serviceFact(s: PublicServiceRecord): NonNullable<ReplyFacts["services"]>[number] {
+  const durText =
+    typeof s.duration === "string" && s.duration.trim()
+      ? s.duration.trim()
+      : typeof s.durationMin === "number" && s.durationMin > 0
+      ? `${s.durationMin} min`
+      : null;
+  return {
+    name: (s.name || "atención").trim() || "atención",
+    price: s.price ?? null,
+    priceMax: s.priceMax ?? null,
+    priceType: s.priceType ?? null,
+    duration: durText,
+  };
+}
+
 export function generateStructuredReply(params: {
   business: BusinessMetaRecord;
   userQuery: string;
@@ -1072,6 +1166,11 @@ export function generateStructuredReply(params: {
   const currency = (business.currency || "MXN").trim() || "MXN";
   const firstName = extractFirstName(params.customerName);
   const nameComma = firstName ? `, ${firstName}` : "";
+  const baseFacts = (intent: ReplyIntent): ReplyFacts => ({
+    intent,
+    ...(firstName ? { customerFirstName: firstName } : {}),
+    currency,
+  });
 
   // 1. Insults / abusive language
   if (isAbusiveText(userQuery)) {
@@ -1092,6 +1191,8 @@ export function generateStructuredReply(params: {
         replyText: `Ya te pedí que mantengamos el respeto en la conversación. Como continúan los insultos, voy a reportar este chat con un administrador de ${businessName}; recuerda que este comportamiento puede resultar en un baneo permanente.`,
         businessName,
         assistantName,
+        intent: "abuse",
+        facts: baseFacts("abuse"),
         escalateToHuman: true,
         handoffReason: "El cliente reincidió con insultos o lenguaje ofensivo en la conversación.",
       };
@@ -1101,6 +1202,8 @@ export function generateStructuredReply(params: {
       replyText: `Por favor, mantengamos el respeto. No debes usar insultos ni lenguaje ofensivo, ya que puedes ser baneado permanentemente. Si necesitas ayuda con algo de ${businessName}, con gusto te atiendo.`,
       businessName,
       assistantName,
+      intent: "abuse",
+      facts: baseFacts("abuse"),
     };
   }
 
@@ -1112,10 +1215,12 @@ export function generateStructuredReply(params: {
   if (asksHours || asksLocation || asksContact) {
     const sections: string[] = [];
     let locationMeta: ChatLocationMetadata | undefined;
+    const infoFacts = baseFacts("business_info");
 
     if (asksHours) {
       const hourLines = formatBusinessHoursLines(business.hours, business.businessHours);
       if (hourLines.length > 0) {
+        infoFacts.hoursLines = hourLines;
         sections.push(`Nuestro horario en ${businessName} es:\n\n${hourLines.join("\n")}`);
       } else {
         sections.push(`Por el momento no tenemos el horario publicado en ${businessName}.`);
@@ -1126,6 +1231,7 @@ export function generateStructuredReply(params: {
       const fullAddress = formatFullAddress(business);
       locationMeta = buildLocationMetadata(business);
       if (fullAddress) {
+        infoFacts.address = fullAddress;
         sections.push(`Estamos ubicados en ${fullAddress}.`);
       } else if (locationMeta) {
         sections.push(`Aquí te comparto nuestra ubicación de ${businessName} en el mapa.`);
@@ -1136,8 +1242,12 @@ export function generateStructuredReply(params: {
 
     if (asksContact) {
       const contactLines: string[] = [];
-      if (business.phone) contactLines.push(`Teléfono: ${business.phone}`);
+      if (business.phone) {
+        infoFacts.phone = business.phone;
+        contactLines.push(`Teléfono: ${business.phone}`);
+      }
       if (business.whatsapp && business.whatsapp !== business.phone) {
+        infoFacts.whatsapp = business.whatsapp;
         contactLines.push(`WhatsApp: ${business.whatsapp}`);
       }
       if (contactLines.length > 0) {
@@ -1151,6 +1261,8 @@ export function generateStructuredReply(params: {
         replyText: `${opener}\n\n${sections.join("\n\n")}`,
         businessName,
         assistantName,
+        intent: "business_info",
+        facts: infoFacts,
         metadata: locationMeta ? { location: locationMeta } : undefined,
       };
     }
@@ -1159,6 +1271,8 @@ export function generateStructuredReply(params: {
       replyText: `Por ahora no tengo esos datos registrados de ${businessName}. ¿Quieres que te comunique con alguien del personal para confirmártelos?`,
       businessName,
       assistantName,
+      intent: "business_info",
+      facts: infoFacts,
       metadata: {
         actions: [{ type: "request_human", label: "Hablar con un técnico / personal" }],
       },
@@ -1171,6 +1285,8 @@ export function generateStructuredReply(params: {
       replyText: `¡Con gusto${nameComma}! Para consultar el estado actual de tu servicio, compárteme el número de folio que aparece en tu recibo (por ejemplo, OS-000142).`,
       businessName,
       assistantName,
+      intent: "folio_prompt",
+      facts: baseFacts("folio_prompt"),
     };
   }
 
@@ -1203,7 +1319,13 @@ export function generateStructuredReply(params: {
     const greeting = timeGreeting
       ? `¡Hola${nameComma}! ${timeGreeting}, bienvenido a ${businessName}. ¿En qué puedo ayudarte hoy?`
       : `¡Hola${nameComma}! Bienvenido a ${businessName}, ¿en qué puedo ayudarte hoy?`;
-    return { replyText: greeting, businessName, assistantName };
+    return {
+      replyText: greeting,
+      businessName,
+      assistantName,
+      intent: "greeting",
+      facts: baseFacts("greeting"),
+    };
   }
 
   if (!hasCommercialIntent && /\b(como\s+estas|como\s+andas|todo\s+bien|como\s+te\s+va)\b/i.test(norm)) {
@@ -1211,6 +1333,8 @@ export function generateStructuredReply(params: {
       replyText: `¡Todo muy bien por aquí${nameComma}, gracias por preguntar! ¿En qué te puedo ayudar hoy en ${businessName}?`,
       businessName,
       assistantName,
+      intent: "smalltalk",
+      facts: baseFacts("smalltalk"),
     };
   }
 
@@ -1219,6 +1343,8 @@ export function generateStructuredReply(params: {
       replyText: `¡Con mucho gusto${nameComma}! Si necesitas algo más, aquí estoy para ayudarte.`,
       businessName,
       assistantName,
+      intent: "thanks",
+      facts: baseFacts("thanks"),
     };
   }
 
@@ -1227,6 +1353,8 @@ export function generateStructuredReply(params: {
       replyText: `¡Hasta luego${nameComma}! Que tengas un excelente día. Cuando necesites algo de ${businessName}, aquí estamos.`,
       businessName,
       assistantName,
+      intent: "goodbye",
+      facts: baseFacts("goodbye"),
     };
   }
 
@@ -1258,6 +1386,8 @@ export function generateStructuredReply(params: {
         replyText: `Por el momento no tenemos productos ni servicios publicados en ${businessName}. Si gustas, te puedo comunicar con nuestro personal.`,
         businessName,
         assistantName,
+        intent: "catalog_both",
+        facts: baseFacts("catalog_both"),
         metadata: {
           actions: [{ type: "request_human", label: "Hablar con el técnico / personal" }],
         },
@@ -1265,7 +1395,21 @@ export function generateStructuredReply(params: {
     }
 
     lines.push("", "¿Buscas algún producto o servicio en específico?");
-    return { replyText: lines.join("\n"), businessName, assistantName };
+    return {
+      replyText: lines.join("\n"),
+      businessName,
+      assistantName,
+      intent: "catalog_both",
+      facts: {
+        ...baseFacts("catalog_both"),
+        ...(inStockProducts.length > 0
+          ? { products: inStockProducts.slice(0, 5).map(productFact) }
+          : {}),
+        ...(activeServices.length > 0
+          ? { services: activeServices.slice(0, 5).map(serviceFact) }
+          : {}),
+      },
+    };
   }
 
   // 6. Service inquiry (strictly services, NEVER mixed with products)
@@ -1275,6 +1419,8 @@ export function generateStructuredReply(params: {
         replyText: `Por el momento no tenemos servicios publicados en ${businessName}. Puedes hablar directamente con nuestro personal para cotizar lo que necesitas.`,
         businessName,
         assistantName,
+        intent: "services",
+        facts: baseFacts("services"),
         metadata: {
           actions: [{ type: "request_human", label: "Hablar con el técnico / personal" }],
         },
@@ -1367,6 +1513,8 @@ export function generateStructuredReply(params: {
       replyText: lines.join("\n"),
       businessName,
       assistantName,
+      intent: "services",
+      facts: { ...baseFacts("services"), services: toShow.map(serviceFact) },
       metadata: actions.length > 0 ? { actions } : undefined,
     };
   }
@@ -1381,6 +1529,8 @@ export function generateStructuredReply(params: {
           replyText: `Por el momento no tenemos productos disponibles en el catálogo de ${businessName}. Si gustas, puedes hablar con nuestro personal.`,
           businessName,
           assistantName,
+          intent: "products",
+          facts: baseFacts("products"),
           metadata: {
             actions: [{ type: "request_human", label: "Hablar con el técnico / personal" }],
           },
@@ -1395,7 +1545,16 @@ export function generateStructuredReply(params: {
         "",
         "Dime qué producto o modelo buscas y te doy el detalle exacto.",
       ];
-      return { replyText: lines.join("\n"), businessName, assistantName };
+      return {
+        replyText: lines.join("\n"),
+        businessName,
+        assistantName,
+        intent: "products",
+        facts: {
+          ...baseFacts("products"),
+          products: inStockProducts.slice(0, 5).map(productFact),
+        },
+      };
     }
 
     const matched = matchProductsPrecisely(activeProducts, tokens);
@@ -1451,6 +1610,12 @@ export function generateStructuredReply(params: {
         replyText: lines.join("\n"),
         businessName,
         assistantName,
+        intent: "products",
+        facts: {
+          ...baseFacts("products"),
+          products: toShow.map(productFact),
+          requestedSubject: extractRequestedSubject(userQuery, tokens),
+        },
         metadata: actions.length > 0 ? { actions } : undefined,
       };
     }
@@ -1461,6 +1626,12 @@ export function generateStructuredReply(params: {
         replyText: `Lo sentimos${nameComma}, por el momento no contamos con ${productName} disponible, puedes preguntar de nuevo en un par de días y esperamos poder contar con ello pronto.\n\n¿Hay algo más con lo que pueda ayudarte?`,
         businessName,
         assistantName,
+        intent: "products",
+        facts: {
+          ...baseFacts("products"),
+          products: [productFact(outOfStockMatches[0])],
+          requestedSubject: extractRequestedSubject(userQuery, tokens),
+        },
       };
     }
 
@@ -1470,6 +1641,8 @@ export function generateStructuredReply(params: {
         replyText: `Lo sentimos${nameComma}, por el momento no contamos con ${requestedSubject} disponible en ${businessName}, puedes preguntar de nuevo en un par de días y esperamos poder contar con ello pronto.\n\nSi deseas verificar si se puede conseguir sobre pedido, puedes hablar con nuestro personal.`,
         businessName,
         assistantName,
+        intent: "products",
+        facts: { ...baseFacts("products"), requestedSubject },
         metadata: {
           actions: [{ type: "request_human", label: "Hablar con el técnico / personal" }],
         },
@@ -1482,6 +1655,8 @@ export function generateStructuredReply(params: {
     replyText: `¡Con gusto te ayudo${nameComma}! Puedo apoyarte con productos, servicios, horarios, dirección o el estado de tu servicio con tu número de folio. Si tu consulta es sobre otro tema o prefieres atención directa, puedes hablar con nuestro personal.`,
     businessName,
     assistantName,
+    intent: "open",
+    facts: baseFacts("open"),
     metadata: {
       actions: [{ type: "request_human", label: "Hablar con el técnico / personal" }],
     },
