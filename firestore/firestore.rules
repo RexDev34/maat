@@ -555,6 +555,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Indice del catalogo para el asistente (AS-08): solo Admin SDK.
+    match /assistantIndex/{bid}/{document=**} {
+      allow read, write: if false;
+    }
+
     match /sponsored_campaigns/{campaignId} {
       allow read: if true;
       allow write: if false;
