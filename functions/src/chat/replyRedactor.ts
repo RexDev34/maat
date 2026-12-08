@@ -154,12 +154,6 @@ export function normalizeNumberToken(raw: string): string | null {
   return Number.isFinite(value) ? String(value) : null;
 }
 
-interface NumberMention {
-  raw: string;
-  value: string;
-  money: boolean;
-}
-
 // A number is a price/amount when it sits next to a currency marker, "%", or a
 // magnitude word ("5 mil", "2k").
 const MONEY_AFTER =
@@ -174,6 +168,9 @@ interface NumberMention {
   value: string;
   money: boolean;
   unit: boolean;
+  /** Up to 20 characters around the number, for shape checks. */
+  before: string;
+  after: string;
 }
 
 function numberMentions(text: string): NumberMention[] {
@@ -183,16 +180,42 @@ function numberMentions(text: string): NumberMention[] {
   while ((m = re.exec(text)) !== null) {
     const value = normalizeNumberToken(m[0]);
     if (value === null) continue;
-    const before = text.slice(Math.max(0, m.index - 5), m.index);
-    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 12);
+    const before = text.slice(Math.max(0, m.index - 20), m.index);
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 20);
     out.push({
       raw: m[0],
       value,
       money: MONEY_BEFORE.test(before) || MONEY_AFTER.test(after),
       unit: UNIT_AFTER.test(after),
+      before,
+      after,
     });
   }
   return out;
+}
+
+const MONTHS =
+  "(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre|ene|feb|mar|abr|may|jun|jul|ago|sep|sept|oct|nov|dic|january|february|march|april|june|july|august|september|october|november|december)";
+const MONTH_AFTER = new RegExp(`^\\s*(de\\s+)?${MONTHS}\\b`, "i");
+const MONTH_BEFORE = new RegExp(`\\b${MONTHS}\\.?\\s*(de\\s+)?$`, "i");
+const MODEL_WORD_BEFORE =
+  /\b(iphone|ipad|galaxy|redmi|note|moto|pixel|xiaomi|huawei|honor|oppo|vivo|realme|nokia|modelo|model|serie|series|version|gen|pro|plus|max|ultra|mini)\s+$/i;
+
+/**
+ * A number the customer wrote is echoed back only when it can't be a price:
+ * a year (19xx/20xx), a day next to a month ("15 de marzo"), or a model code
+ * ("S26", "A54", "128GB", "iPhone 13", "modelo 2019"), and never right after a
+ * price word ("en 2000", "por 2000").
+ */
+const PRICE_WORD_BEFORE =
+  /\b(en|por|dejo|dejas|doy|das|queda|quedaria|cuesta|cuestan|sale|salen|son|pago|cobro|cobra|vale|precio|total)\s+$/i;
+
+function looksNonPrice(n: NumberMention): boolean {
+  if (PRICE_WORD_BEFORE.test(n.before)) return false;
+  if (/^(19|20)\d{2}$/.test(n.raw)) return true;
+  if (MONTH_AFTER.test(n.after) || MONTH_BEFORE.test(n.before)) return true;
+  if (/[a-z]$/i.test(n.before) || /^[a-z]/i.test(n.after)) return true;
+  return MODEL_WORD_BEFORE.test(n.before);
 }
 
 const WORD_VALUES: Record<string, number> = {
@@ -353,7 +376,8 @@ export function validateRedaction(text: string, input: RedactionInput): Redactio
       if (value === 0 ? zeroAllowed : data.has(n.value)) continue;
       return { ok: false, reason: "unknown_number" };
     }
-    if (data.has(n.value) || customer.has(n.value)) continue;
+    if (data.has(n.value)) continue;
+    if (customer.has(n.value) && looksNonPrice(n)) continue;
     if (!n.unit && Number.isInteger(value) && value >= 0 && value <= 10) continue;
     const digits = n.raw.replace(/\D/g, "");
     if (digits.length >= 2 && phoneDigits.some((p) => p.includes(digits))) continue;
