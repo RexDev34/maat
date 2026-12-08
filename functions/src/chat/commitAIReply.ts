@@ -199,7 +199,20 @@ export const commitAIReply = onCall(
         };
       }
 
-      const now = new Date();
+      const rawLastAt = conv.lastMessageAt as unknown as
+        | { toMillis?: () => number }
+        | Date
+        | number
+        | undefined;
+      const prevLastMs =
+        typeof rawLastAt === "number"
+          ? rawLastAt
+          : rawLastAt instanceof Date
+          ? rawLastAt.getTime()
+          : typeof rawLastAt?.toMillis === "function"
+          ? rawLastAt.toMillis()
+          : 0;
+      const now = new Date(Math.max(Date.now(), prevLastMs + 1));
       const automaticReplies = aiConfig ? aiConfig.automaticReplies !== false : true;
 
       // In AI_ASSISTED mode (or when automaticReplies is disabled), store as a pending suggestion for admin review
@@ -324,7 +337,7 @@ export const commitAIReply = onCall(
           senderType: "SYSTEM",
           content: `Asistencia humana solicitada: ${convUpdates.handoffReason}`,
           contentType: "system_event",
-          createdAt: now,
+          createdAt: new Date(now.getTime() + 1),
           status: "sent",
           metadata: {
             requestId: `${requestId}_handoff`,

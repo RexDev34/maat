@@ -456,7 +456,7 @@ export const chatStartConversation = onCall(
         content: initialText,
         ...(persistedAttachments.length > 0 ? { attachments: persistedAttachments } : {}),
         at: nowMs,
-        createdAt: FieldValue.serverTimestamp(),
+        createdAt: Timestamp.fromMillis(nowMs),
       });
 
       if (currentControlMode === "AI_ACTIVE") {
@@ -468,7 +468,7 @@ export const chatStartConversation = onCall(
           images
         );
         const aiMsgId = `ai_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
-        const aiAt = Date.now() + 1;
+        const aiAt = Math.max(Date.now(), nowMs + 1);
 
         batch.set(paths.messages(businessId, convId).doc(aiMsgId), {
           id: aiMsgId,
@@ -483,7 +483,7 @@ export const chatStartConversation = onCall(
           content: aiResult.replyText,
           ...(aiResult.metadata ? { metadata: aiResult.metadata } : {}),
           at: aiAt,
-          createdAt: FieldValue.serverTimestamp(),
+          createdAt: Timestamp.fromMillis(aiAt),
         });
 
         batch.set(
@@ -491,9 +491,10 @@ export const chatStartConversation = onCall(
           {
             lastMessage: aiResult.replyText.slice(0, 240),
             lastMessagePreview: aiResult.replyText.slice(0, 120),
-            lastMessageAt: FieldValue.serverTimestamp(),
+            lastMessageAt: Timestamp.fromMillis(aiAt),
+            lastMessageSenderType: "AI",
             typingByCustomerAt: null,
-            updatedAt: FieldValue.serverTimestamp(),
+            updatedAt: Timestamp.fromMillis(aiAt),
             recentTurns: appendTurns(priorTurns, customerTurn, {
               role: "assistant",
               text: aiResult.replyText,
@@ -689,9 +690,10 @@ export const chatSendCustomerMessage = onCall(
     const convUpdates: Record<string, unknown> = {
       lastMessage: previewText.slice(0, 240),
       lastMessagePreview: previewText.slice(0, 120),
-      lastMessageAt: FieldValue.serverTimestamp(),
+      lastMessageAt: Timestamp.fromMillis(nowMs),
+      lastMessageSenderType: "CUSTOMER",
       typingByCustomerAt: null,
-      updatedAt: FieldValue.serverTimestamp(),
+      updatedAt: Timestamp.fromMillis(nowMs),
     };
 
     // Memoria corta de la conversacion: viaja en el doc que ya se leyo (cero lecturas extra).
@@ -706,7 +708,7 @@ export const chatSendCustomerMessage = onCall(
         {
           ...convData,
           unreadByAdmin: 0,
-          createdAt: FieldValue.serverTimestamp(),
+          createdAt: Timestamp.fromMillis(nowMs),
           ...convUpdates,
         },
         { merge: true }
@@ -727,7 +729,7 @@ export const chatSendCustomerMessage = onCall(
       content: text,
       ...(persistedAttachments.length > 0 ? { attachments: persistedAttachments } : {}),
       at: nowMs,
-      createdAt: FieldValue.serverTimestamp(),
+      createdAt: Timestamp.fromMillis(nowMs),
     });
 
     let escalationReason: string | null = null;
@@ -832,7 +834,7 @@ export const chatSendCustomerMessage = onCall(
       Object.assign(convUpdates, docFields.conversation);
 
       const aiMsgId = `ai_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
-      const aiAt = Date.now() + 1;
+      const aiAt = Math.max(Date.now(), nowMs + 1);
 
       batch.set(paths.messages(businessId, convId).doc(aiMsgId), {
         id: aiMsgId,
@@ -848,7 +850,7 @@ export const chatSendCustomerMessage = onCall(
         ...(aiResult.metadata ? { metadata: aiResult.metadata } : {}),
         ...docFields.message,
         at: aiAt,
-        createdAt: FieldValue.serverTimestamp(),
+        createdAt: Timestamp.fromMillis(aiAt),
       });
 
       convUpdates.recentTurns = appendTurns(convData?.recentTurns, customerTurn, {
@@ -858,6 +860,9 @@ export const chatSendCustomerMessage = onCall(
       });
       convUpdates.lastMessage = aiResult.replyText.slice(0, 240);
       convUpdates.lastMessagePreview = aiResult.replyText.slice(0, 120);
+      convUpdates.lastMessageAt = Timestamp.fromMillis(aiAt);
+      convUpdates.lastMessageSenderType = "AI";
+      convUpdates.updatedAt = Timestamp.fromMillis(aiAt);
 
       if (aiResult.escalateToHuman) {
         effectiveControlMode = "HUMAN_ACTIVE";
@@ -1066,31 +1071,45 @@ export const chatGetConversation = onCall(
 
     const rawDocs = queryAfterMs > 0 ? messagesSnap.docs : [...messagesSnap.docs].reverse();
 
-    const messages = rawDocs.map((doc) => {
-      const d = doc.data();
-      const atMs =
-        typeof d.at === "number"
-          ? d.at
-          : d.createdAt?.toMillis
-          ? d.createdAt.toMillis()
-          : typeof d.createdAt === "number"
-          ? d.createdAt
-          : Date.now();
-      return {
-        id: doc.id,
-        conversationId: convId,
-        from: d.from || mapSenderTypeToFrom(d.senderType),
-        senderType: d.senderType || "CUSTOMER",
-        authorName: d.authorName || d.senderName || "Usuario",
-        text: d.text || d.content || "",
-        ...(Array.isArray(d.attachments) && d.attachments.length > 0
-          ? { attachments: d.attachments }
-          : {}),
-        ...(d.metadata ? { metadata: d.metadata } : {}),
-        at: atMs,
-        createdAt: atMs,
-      };
-    });
+    const senderOrder: Record<string, number> = {
+      CUSTOMER: 0,
+      AI: 1,
+      ADMIN: 2,
+      SYSTEM: 3,
+    };
+
+    const messages = rawDocs
+      .map((doc) => {
+        const d = doc.data();
+        const atMs =
+          typeof d.at === "number"
+            ? d.at
+            : d.createdAt?.toMillis
+            ? d.createdAt.toMillis()
+            : typeof d.createdAt === "number"
+            ? d.createdAt
+            : Date.now();
+        return {
+          id: doc.id,
+          conversationId: convId,
+          from: d.from || mapSenderTypeToFrom(d.senderType),
+          senderType: d.senderType || "CUSTOMER",
+          authorName: d.authorName || d.senderName || "Usuario",
+          text: d.text || d.content || "",
+          ...(Array.isArray(d.attachments) && d.attachments.length > 0
+            ? { attachments: d.attachments }
+            : {}),
+          ...(d.metadata ? { metadata: d.metadata } : {}),
+          at: atMs,
+          createdAt: atMs,
+        };
+      })
+      .sort((a, b) => {
+        if (a.at !== b.at) return a.at - b.at;
+        const rankDiff = (senderOrder[a.senderType] ?? 9) - (senderOrder[b.senderType] ?? 9);
+        if (rankDiff !== 0) return rankDiff;
+        return a.id.localeCompare(b.id);
+      });
 
     return {
       businessId,
