@@ -6,7 +6,7 @@ import {
   Schema,
   FunctionDeclaration,
   FunctionDeclarationsTool,
-  ObjectSchemaInterface,
+  ObjectSchema,
   Content,
   Part,
 } from "firebase/ai";
@@ -42,13 +42,15 @@ export function getFirebaseAIInstance() {
     backendPref === "VERTEX_AI"
       ? new VertexAIBackend("us-central1")
       : new GoogleAIBackend();
-  return getAI(app, { backend });
+  // Limited-use App Check tokens: short lived, and single use once replay
+  // protection is turned on for AI Logic in the Firebase console.
+  return getAI(app, { backend, useLimitedUseAppCheckTokens: true });
 }
 
 function defineObjectParameters(
   params: Parameters<typeof Schema.object>[0]
-): ObjectSchemaInterface {
-  return Schema.object(params) as unknown as ObjectSchemaInterface;
+): ObjectSchema {
+  return Schema.object(params);
 }
 
 export const CUSTOMER_TOOL_DECLARATIONS: Record<CustomerToolName, FunctionDeclaration> = {

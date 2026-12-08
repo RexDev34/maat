@@ -12,7 +12,7 @@
     "@maat/core": "workspace:*",
     "@maat/plans": "workspace:*",
     "@maat/types": "workspace:*",
-    "firebase": "^11.10.0",
+    "firebase": "^12.19.0",
     "firebase-admin": "^14.1.0",
     "framer-motion": "^12.42.2",
     "html2canvas": "^1.4.1",
