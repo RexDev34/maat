@@ -20,7 +20,6 @@ import { db, FieldValue, paths } from "../shared/firestore";
 
 const ITEMS_PER_CHUNK = 800;
 const MIN_CHUNKS = 4;
-const META_CACHE_MS = 60_000;
 const DESCRIPTION_MAX = 300;
 const SERVICE_DESCRIPTION_MAX = 600;
 const SENSITIVE_ATTR = ["cost", "costo", "supplier", "proveedor", "margin", "margen"];
@@ -164,27 +163,32 @@ export function chunkOf(id: string, chunkCount: number): number {
 const metaRef = (bid: string) => db.collection("assistantIndex").doc(bid);
 const chunksRef = (bid: string) => metaRef(bid).collection("chunks");
 
-const readyCache = new Map<string, { chunkCount: number; at: number }>(); // solo positivos, TTL corto
-
+/** Lectura fresca (sin cache): los escritores deben ver ready/chunkCount actuales. */
 async function readMeta(bid: string): Promise<{ ready: boolean; chunkCount: number }> {
-  const hit = readyCache.get(bid);
-  if (hit && Date.now() - hit.at < META_CACHE_MS) return { ready: true, chunkCount: hit.chunkCount };
-  readyCache.delete(bid);
   const snap = await metaRef(bid).get();
   const d = snap.exists ? snap.data() || {} : {};
   const chunkCount = typeof d.chunkCount === "number" && d.chunkCount >= 1 ? d.chunkCount : 1;
-  if (d.ready === true) readyCache.set(bid, { chunkCount, at: Date.now() });
   return { ready: d.ready === true, chunkCount };
 }
 
-/** Solo para pruebas: olvida el estado en memoria. */
-export function resetAssistantIndexCache(): void {
-  readyCache.clear();
+/** Compatibilidad con pruebas: ya no hay estado en memoria. */
+export function resetAssistantIndexCache(): void {}
+
+export function stableSerialize(value: unknown): string {
+  if (value === null || value === undefined) return "null";
+  if (typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableSerialize).join(",")}]`;
+  const o = value as Record<string, unknown>;
+  return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${stableSerialize(o[k])}`).join(",")}}`;
+}
+
+/** Un item solo vale en su chunk de origen (descarta restos de un chunkCount anterior). */
+export function isInHomeChunk(id: string, chunkDocId: string, chunkCount: number): boolean {
+  return chunkOf(id, chunkCount) === Number(chunkDocId);
 }
 
 /** Marca el indice como no confiable: los lectores usan la consulta de respaldo hasta el relleno. */
 export async function markIndexNotReady(businessId: string): Promise<void> {
-  readyCache.delete(businessId);
   await metaRef(businessId).set({ ready: false, staleAt: FieldValue.serverTimestamp() }, { merge: true });
 }
 
@@ -213,21 +217,12 @@ export interface SeedResult {
   products: number;
   services: number;
   chunkCount: number;
+  reconciled?: number;
 }
 
-/**
- * Relleno de un negocio: lee productos y servicios por paginas de 500, calcula chunkCount
- * (max(4, ceil(items / 800))) y reescribe todo. Con dryRun solo cuenta.
- * Orden: ready=false -> borra chunks -> escribe chunks -> ready=true al final.
- */
-export async function seedBusinessIndex(
-  businessId: string,
-  opts: { dryRun?: boolean; pageSize?: number } = {}
-): Promise<SeedResult> {
-  const pageSize = opts.pageSize ?? 500;
+async function readCatalog(businessId: string, pageSize: number) {
   const products: IndexedProduct[] = [];
   const services: IndexedService[] = [];
-
   const readAll = async (
     col: FirebaseFirestore.CollectionReference,
     sink: (id: string, data: Record<string, unknown>) => void
@@ -242,8 +237,6 @@ export async function seedBusinessIndex(
       last = snap.docs[snap.docs.length - 1];
     }
   };
-
-  if (!opts.dryRun) await markIndexNotReady(businessId);
   await readAll(paths.products(businessId), (id, data) => {
     const e = toIndexedProduct(id, data);
     if (e) products.push(e);
@@ -252,10 +245,28 @@ export async function seedBusinessIndex(
     const e = toIndexedService(id, data);
     if (e) services.push(e);
   });
+  return { products, services };
+}
+
+/**
+ * Relleno de un negocio: lee productos y servicios por paginas de 500, calcula chunkCount
+ * (max(4, ceil(items / 800))) y reescribe todo. Con dryRun solo cuenta.
+ * Orden: ready=false -> borra chunks -> escribe chunks -> ready=true -> reconciliacion.
+ * La reconciliacion relee el catalogo y corrige lo que cambio durante el relleno, por lo que
+ * es seguro correrlo con trafico en vivo. `hooks.afterRead` es una costura para pruebas.
+ */
+export async function seedBusinessIndex(
+  businessId: string,
+  opts: { dryRun?: boolean; pageSize?: number; hooks?: { afterRead?: () => Promise<void> } } = {}
+): Promise<SeedResult> {
+  const pageSize = opts.pageSize ?? 500;
+  if (!opts.dryRun) await markIndexNotReady(businessId);
+  const { products, services } = await readCatalog(businessId, pageSize);
 
   const chunkCount = Math.max(MIN_CHUNKS, Math.ceil((products.length + services.length) / ITEMS_PER_CHUNK));
-  const result = { products: products.length, services: services.length, chunkCount };
+  const result: SeedResult = { products: products.length, services: services.length, chunkCount };
   if (opts.dryRun) return result;
+  await opts.hooks?.afterRead?.();
 
   const chunks: Array<{ products: Record<string, IndexedProduct>; services: Record<string, IndexedService> }> =
     Array.from({ length: chunkCount }, () => ({ products: {}, services: {} }));
@@ -266,7 +277,44 @@ export async function seedBusinessIndex(
   await Promise.all(existing.map((r) => r.delete()));
   await Promise.all(chunks.map((c, n) => chunksRef(businessId).doc(String(n)).set(c, { merge: true })));
   await metaRef(businessId).set({ chunkCount, ready: true, seededAt: FieldValue.serverTimestamp() }, { merge: true });
+
+  result.reconciled = await reconcileIndex(businessId, chunkCount, pageSize);
+  if (result.reconciled) logger.info("assistantIndex: reconciliado", { businessId, reconciled: result.reconciled });
   return result;
+}
+
+/** Relee el catalogo y corrige las entradas que difieren del indice (o sobran en el). */
+async function reconcileIndex(businessId: string, chunkCount: number, pageSize: number): Promise<number> {
+  const [{ products, services }, chunks] = await Promise.all([
+    readCatalog(businessId, pageSize),
+    chunksRef(businessId).get(),
+  ]);
+  const have = { products: new Map<string, unknown>(), services: new Map<string, unknown>() };
+  for (const c of chunks.docs) {
+    for (const kind of ["products", "services"] as const) {
+      for (const [id, e] of Object.entries(c.data()[kind] || {})) {
+        if (isInHomeChunk(id, c.id, chunkCount)) have[kind].set(id, e);
+      }
+    }
+  }
+  let n = 0;
+  for (const [kind, list] of [["products", products], ["services", services]] as const) {
+    const seen = new Set<string>();
+    for (const e of list as Array<IndexedProduct | IndexedService>) {
+      seen.add(e.id);
+      if (stableSerialize(have[kind].get(e.id)) !== stableSerialize(e)) {
+        await upsertIndexEntry(businessId, kind, e.id, e);
+        n++;
+      }
+    }
+    for (const id of have[kind].keys()) {
+      if (!seen.has(id)) {
+        await upsertIndexEntry(businessId, kind, id, null);
+        n++;
+      }
+    }
+  }
+  return n;
 }
 
 /**
@@ -308,14 +356,13 @@ export async function readAssistantIndex(
   const products: IndexedProduct[] = [];
   const services: IndexedService[] = [];
   for (const c of chunks.docs) {
-    const n = Number(c.id);
     const d = c.data();
     // Solo se acepta un item en su chunk de origen: descarta restos de un chunkCount anterior.
     for (const [id, e] of Object.entries(d.products || {})) {
-      if (chunkOf(id, chunkCount) === n) products.push(e as IndexedProduct);
+      if (isInHomeChunk(id, c.id, chunkCount)) products.push(e as IndexedProduct);
     }
     for (const [id, e] of Object.entries(d.services || {})) {
-      if (chunkOf(id, chunkCount) === n) services.push(e as IndexedService);
+      if (isInHomeChunk(id, c.id, chunkCount)) services.push(e as IndexedService);
     }
   }
   return { products, services, hasIndex: true };

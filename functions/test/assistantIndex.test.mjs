@@ -70,13 +70,14 @@ test("indexedToDoc quita id y nulos", () => {
   assert.deepEqual(d, { id: "p1", data: { name: "x", isActive: true } });
 });
 
-test("chunkOf reparte y el filtro de chunk de origen descarta restos", () => {
-  const count = 4;
-  const ids = Array.from({ length: 200 }, (_, i) => `p${i}`);
-  const seen = new Set(ids.map((id) => chunkOf(id, count)));
-  assert.equal(seen.size, count);
-  // un item guardado en un chunk que no es el suyo no cumple la condicion de lectura
-  const id = "p7";
-  const wrong = (chunkOf(id, count) + 1) % count;
-  assert.notEqual(chunkOf(id, count), wrong);
+test("chunkOf reparte entre todos los chunks", () => {
+  const seen = new Set(Array.from({ length: 200 }, (_, i) => chunkOf(`p${i}`, 4)));
+  assert.equal(seen.size, 4);
+});
+
+test("isInHomeChunk acepta solo el chunk de origen", () => {
+  const { isInHomeChunk } = require("../lib/business-tools/assistantIndex.js");
+  const home = chunkOf("p7", 4);
+  assert.equal(isInHomeChunk("p7", String(home), 4), true);
+  assert.equal(isInHomeChunk("p7", String((home + 1) % 4), 4), false);
 });

@@ -140,6 +140,35 @@ test("backfill con 4 chunks: producto 240 visible y un resto en chunk ajeno se i
   assert.ok(!docs.find((d) => d.id === "fantasma"));
 });
 
+test("edicion durante el relleno queda reconciliada", { skip }, async () => {
+  cache.clearServerCache();
+  const bid = bizId();
+  await seedProducts(bid, 10);
+  const r = await idx.seedBusinessIndex(bid, {
+    hooks: {
+      afterRead: async () => {
+        await db.doc(`businesses/${bid}/products/p0003`).update({ price: 9999 });
+        await db.doc(`businesses/${bid}/products/p0004`).delete();
+      },
+    },
+  });
+  assert.ok(r.reconciled >= 2);
+  const all = await idx.readAssistantIndex(bid);
+  assert.equal(all.products.find((p) => p.id === "p0003").price, 9999);
+  assert.ok(!all.products.some((p) => p.id === "p0004"));
+});
+
+test("el trigger usa meta fresca: chunkCount cambiado se respeta de inmediato", { skip }, async () => {
+  const bid = bizId();
+  await seedProducts(bid, 5);
+  await idx.seedBusinessIndex(bid); // chunkCount 4
+  await db.doc(`assistantIndex/${bid}`).update({ chunkCount: 7 });
+  await idx.syncIndexEntry(bid, "products", "nuevoZ", idx.toIndexedProduct("nuevoZ", { name: "Z" }));
+  const home = idx.chunkOf("nuevoZ", 7);
+  const snap = await db.doc(`assistantIndex/${bid}/chunks/${home}`).get();
+  assert.ok(snap.data().products.nuevoZ);
+});
+
 test("dry-run no escribe", { skip }, async () => {
   const bid = bizId();
   await seedProducts(bid, 3);
