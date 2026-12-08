@@ -29,6 +29,7 @@ import {
 } from "./imagePartAnalyzer";
 import {
   ChatMessageMetadata,
+  type PriorMessageLike,
   ServiceOrderLookupRecord,
   extractFolioCandidate,
   formatAssistantDisplayName,
@@ -37,6 +38,7 @@ import {
   isAbusiveText,
   normalizeIntentText,
 } from "./mobileReplyEngine";
+import { appendTurns, readRecentTurns, type RecentTurn } from "./conversationMemory";
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -671,6 +673,10 @@ export const chatSendCustomerMessage = onCall(
       updatedAt: FieldValue.serverTimestamp(),
     };
 
+    // Memoria corta de la conversacion: viaja en el doc que ya se leyo (cero lecturas extra).
+    const customerTurn: RecentTurn = { role: "customer", text: previewText, at: nowMs };
+    convUpdates.recentTurns = appendTurns(convData?.recentTurns, customerTurn);
+
     if (!convSnap.exists) {
       batch.set(convRef, {
         ...convData,
@@ -700,19 +706,13 @@ export const chatSendCustomerMessage = onCall(
     let escalationReason: string | null = null;
 
     if (effectiveControlMode === "AI_ACTIVE") {
-      // Only fetch prior messages when checking repeat abusive language (saves 12 reads + 1 RTT on normal messages)
-      let priorMsgs: Array<{ senderType?: string; content?: string; text?: string }> = [];
-      if (text && isAbusiveText(text)) {
-        const priorSnap = await paths
-          .messages(businessId, convId)
-          .orderBy("createdAt", "desc")
-          .limit(12)
-          .get()
-          .catch(() => null);
-        priorMsgs = (priorSnap?.docs || [])
-          .filter((d) => d.id !== msgId)
-          .map((d) => d.data() as { senderType?: string; content?: string; text?: string });
-      }
+      // La memoria corta del doc de la conversacion sustituye la consulta de mensajes previos.
+      const priorMsgs: PriorMessageLike[] = readRecentTurns(convData).map((t) => ({
+        senderType:
+          t.role === "customer" ? "CUSTOMER" : t.role === "assistant" ? "AI" : "ADMIN",
+        content: t.text,
+        text: t.text,
+      }));
 
       const aiResult = await generateCatalogGroundedReply(
         businessId,
@@ -740,6 +740,11 @@ export const chatSendCustomerMessage = onCall(
         createdAt: FieldValue.serverTimestamp(),
       });
 
+      convUpdates.recentTurns = appendTurns(convData?.recentTurns, customerTurn, {
+        role: "assistant",
+        text: aiResult.replyText,
+        at: aiAt,
+      });
       convUpdates.lastMessage = aiResult.replyText.slice(0, 240);
       convUpdates.lastMessagePreview = aiResult.replyText.slice(0, 120);
 
