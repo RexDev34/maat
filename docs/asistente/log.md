@@ -32,3 +32,13 @@ Esta sesion no tiene permiso de consultar produccion; la corre el usuario.
 - Ventana: ultimos 30 dias. Sumar las invocaciones de las seis funciones.
 - Regla: si suman menos de 2 millones al mes (cuota gratuita), anotar aqui "no vale la pena unirlos" y terminar. Si no, abrir la tarea AS-10 para unir los disparadores de productos y de servicios.
 - Resultado: pendiente.
+
+## Notas de despliegue
+
+Con el interruptor `assistantRedaction` apagado, esto cambia igual para todos los negocios al desplegar:
+
+- `chatSendCustomerMessage` baja su tiempo limite de 60 s a 45 s (solo esa funcion; `CALLABLE_OPTIONS` compartido sigue en 60 s).
+- `recentTurns` (ultimos 6 turnos) se escribe siempre en el doc de la conversacion: en cada mensaje de `chatSendCustomerMessage` y tambien en el primer mensaje de `chatStartConversation`.
+- La escalacion por insultos ahora cuenta con los 6 turnos guardados en `recentTurns`, no con los mensajes previos leidos de la coleccion. Las conversaciones que ya existen empiezan sin turnos guardados, asi que justo despues del despliegue un tercer insulto puede no escalar a una persona una vez, hasta que se junten turnos nuevos.
+
+Con el interruptor encendido (revision final): cada llamada a Gemini dentro de una ventana suma `aiWindow.attempts` (tope 60, despues plantilla); una ventana recien abierta cuya respuesta cae a plantilla se reembolsa a lo mas una vez cada 24 h por conversacion (`aiRefundAt`); si ya hubo reembolso, la ventana queda abierta y cobrada. El mismo limite de un reembolso cada 24 h aplica cuando `commitAIReply` (web) no guarda nada nuevo.
