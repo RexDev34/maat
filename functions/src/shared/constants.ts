@@ -11,18 +11,21 @@ export const CALLABLE_OPTIONS = {
 };
 
 export const SUPPORTED_MODELS: readonly SupportedGeminiModel[] = [
-  "gemini-2.5-flash",
-  "gemini-2.5-pro",
-  "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
 ];
 
 /**
  * Modelo permitido para el chat con clientes. El cliente web elige el modelo, asi que se recorta:
- * solo `gemini-2.5-flash-lite` se respeta; cualquier otro valor (incluido `gemini-2.5-pro`) es flash.
+ * `gemini-3.5-flash-lite` (y el alias retirado `gemini-2.5-flash-lite`) cae a `gemini-3.5-flash-lite`;
+ * cualquier otro valor cae a `gemini-3.8-flash`.
  */
-export function clampCustomerModel(requested: unknown): "gemini-2.5-flash" | "gemini-2.5-flash-lite" {
-  return requested === "gemini-2.5-flash-lite" ? "gemini-2.5-flash-lite" : "gemini-2.5-flash";
+export function clampCustomerModel(
+  requested: unknown
+): "gemini-3.8-flash" | "gemini-3.5-flash-lite" {
+  return requested === "gemini-3.5-flash-lite" || requested === "gemini-2.5-flash-lite"
+    ? "gemini-3.5-flash-lite"
+    : "gemini-3.8-flash";
 }
 
 export const ALL_CUSTOMER_TOOLS: readonly CustomerToolName[] = [

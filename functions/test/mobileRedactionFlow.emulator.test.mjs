@@ -137,7 +137,7 @@ test("encendido y redactor ok: conversacion nueva abre ventana (startedAt sobrev
   await seedBusiness(bid, { aiConfig: { businessId: bid, assistantRedaction: true, language: "es" } });
   const convId = uid("conv");
   const tok = token();
-  geminiReplies["gemini-2.5-flash-lite"] = () => geminiText(REDACTED);
+  geminiReplies["gemini-3.5-flash-lite"] = () => geminiText(REDACTED);
   geminiCalls.length = 0;
 
   const first = await send(bid, convId, tok);
@@ -155,7 +155,7 @@ test("encendido y redactor ok: conversacion nueva abre ventana (startedAt sobrev
   conv = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
   assert.deepEqual(conv.aiWindow, { startedAt, replies: 2, attempts: 2 });
   assert.equal(await aiQueriesOf(bid), 1);
-  assert.deepEqual(geminiCalls, ["gemini-2.5-flash-lite", "gemini-2.5-flash-lite"]);
+  assert.deepEqual(geminiCalls, ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]);
 
   const msgs = await aiMessages(bid, convId);
   assert.deepEqual(msgs.map((m) => m.replySource), ["ai", "ai"]);
@@ -167,7 +167,7 @@ test("encendido y Gemini falla (500) en ventana nueva: plantilla, ventana devuel
   const bid = uid("biz");
   await seedBusiness(bid, { aiConfig: { businessId: bid, assistantRedaction: true } });
   const convId = uid("conv");
-  geminiReplies["gemini-2.5-flash-lite"] = () => ({ status: 500, body: { error: { message: "boom" } } });
+  geminiReplies["gemini-3.5-flash-lite"] = () => ({ status: 500, body: { error: { message: "boom" } } });
 
   const res = await send(bid, convId, token());
 
@@ -216,7 +216,7 @@ test("foto con cuota: analisis ok suma 1 respuesta; analisis fallido devuelve la
 
   // ok
   const okConv = uid("conv");
-  geminiReplies["gemini-2.5-flash"] = () =>
+  geminiReplies["gemini-3.8-flash"] = () =>
     geminiText(JSON.stringify({ partName: "Pantalla OLED", summary: "Pantalla de celular", confidence: "high" }));
   await send(bid, okConv, token(), { text: "", images: [IMAGE] });
   let conv = (await db.doc(`businesses/${bid}/conversations/${okConv}`).get()).data();
@@ -226,7 +226,7 @@ test("foto con cuota: analisis ok suma 1 respuesta; analisis fallido devuelve la
 
   // falla
   const failConv = uid("conv");
-  geminiReplies["gemini-2.5-flash"] = () => ({ status: 503, body: { error: "unavailable" } });
+  geminiReplies["gemini-3.8-flash"] = () => ({ status: 503, body: { error: "unavailable" } });
   const res = await send(bid, failConv, token(), { text: "", images: [IMAGE] });
   assert.match(res.reply.text, /recibí tu imagen correctamente/);
   conv = (await db.doc(`businesses/${bid}/conversations/${failConv}`).get()).data();
@@ -241,7 +241,7 @@ test("segunda caida del redactor dentro de 24 h: no reembolsa; la ventana queda 
   await seedBusiness(bid, { aiConfig: { businessId: bid, assistantRedaction: true } });
   const convId = uid("conv");
   const tok = token();
-  geminiReplies["gemini-2.5-flash-lite"] = () => ({ status: 500, body: { error: { message: "boom" } } });
+  geminiReplies["gemini-3.5-flash-lite"] = () => ({ status: 500, body: { error: { message: "boom" } } });
   geminiCalls.length = 0;
 
   // 1a caida: ventana abierta por este mensaje -> se devuelve y se marca aiRefundAt.
@@ -273,7 +273,7 @@ test("ventana con 60 intentos: plantilla sin llamar a Gemini y sin cobro", { ski
   const convId = uid("conv");
   const tok = token();
   // Primer mensaje crea la conversacion (redactor ok) y despues se fija el contador en 60.
-  geminiReplies["gemini-2.5-flash-lite"] = () => geminiText(REDACTED);
+  geminiReplies["gemini-3.5-flash-lite"] = () => geminiText(REDACTED);
   await send(bid, convId, tok);
   await db.doc(`businesses/${bid}/conversations/${convId}`).update({ "aiWindow.attempts": 60 });
   geminiCalls.length = 0;
@@ -311,7 +311,7 @@ test("caida del redactor por control (numero inventado) registra los tokens sin 
   const bid = uid("biz");
   await seedBusiness(bid, { aiConfig: { businessId: bid, assistantRedaction: true } });
   const convId = uid("conv");
-  geminiReplies["gemini-2.5-flash-lite"] = () => geminiText("Abrimos a las 10 y la consulta cuesta $777.");
+  geminiReplies["gemini-3.5-flash-lite"] = () => geminiText("Abrimos a las 10 y la consulta cuesta $777.");
 
   const res = await send(bid, convId, token());
 

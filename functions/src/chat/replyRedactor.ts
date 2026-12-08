@@ -3,7 +3,7 @@ import { ASSISTANT_PERSONA } from "./assistantPersona";
 import { MAX_TURN_CHARS, RecentTurn } from "./conversationMemory";
 import { ReplyFacts } from "./mobileReplyEngine";
 
-export const REDACTION_MODEL = "gemini-2.5-flash-lite";
+export const REDACTION_MODEL = "gemini-3.5-flash-lite";
 export const REDACTION_TEMPERATURE = 0.7;
 export const REDACTION_MAX_OUTPUT_TOKENS = 220;
 export const REDACTION_TIMEOUT_MS = 6000;

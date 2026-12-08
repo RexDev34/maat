@@ -44,7 +44,7 @@ test("prompt: persona va primero y hechos al final", () => {
   assert.ok(req.systemText.startsWith(ASSISTANT_PERSONA));
   assert.ok(lastUserText(req).includes(JSON.stringify(BASE_FACTS)));
   assert.equal(req.model, REDACTION_MODEL);
-  assert.equal(REDACTION_MODEL, "gemini-2.5-flash-lite");
+  assert.equal(REDACTION_MODEL, "gemini-3.5-flash-lite");
   assert.equal(req.temperature, 0.7);
   assert.equal(req.maxOutputTokens, 220);
   assert.equal(req.timeoutMs, 6000);

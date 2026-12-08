@@ -92,10 +92,10 @@ test("gemini-2.5-pro se guarda como flash y lite se respeta", { skip }, async ()
   await seed(bid, convId);
 
   const pro = await commit(bid, convId, 1, { model: "gemini-2.5-pro" });
-  const lite = await commit(bid, convId, 2, { model: "gemini-2.5-flash-lite" });
+  const lite = await commit(bid, convId, 2, { model: "gemini-3.5-flash-lite" });
 
-  assert.equal(pro.message.metadata.model, "gemini-2.5-flash");
-  assert.equal(lite.message.metadata.model, "gemini-2.5-flash-lite");
+  assert.equal(pro.message.metadata.model, "gemini-3.8-flash");
+  assert.equal(lite.message.metadata.model, "gemini-3.5-flash-lite");
 });
 
 test("ventana con 40 respuestas: resource-exhausted y sin cobro", { skip }, async () => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { callGemini } from "../lib/shared/gemini.js";
 
 const BASE = {
-  model: "gemini-2.5-flash-lite",
+  model: "gemini-3.5-flash-lite",
   contents: [{ role: "user", parts: [{ text: "hola" }] }],
   temperature: 0.7,
   maxOutputTokens: 220,

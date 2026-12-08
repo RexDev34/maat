@@ -317,7 +317,7 @@ async function callGeminiVisionWithWebSearch(params: {
   }));
 
   const result = await callGemini({
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
     contents: [{ role: "user", parts: [{ text: params.prompt }, ...imageParts] }],
     tools: [{ googleSearch: {} }],
     temperature: 0.2,
@@ -594,7 +594,7 @@ export async function analyzePartImagesAndQuote(params: {
 
     await recordAIUsageMetrics({
       businessId: params.businessId,
-      model: "gemini-2.5-flash",
+      model: "gemini-3.8-flash",
       aiReplyCount: 1,
       latencyMs: Date.now() - startedAt,
       promptTokens: analysis.promptTokens,

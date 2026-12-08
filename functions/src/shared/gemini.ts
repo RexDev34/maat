@@ -142,9 +142,14 @@ export async function callGemini(
       if (!auth) {
         throw new Error("No hay credenciales configuradas para Gemini API ni Vertex AI.");
       }
-      endpoint = `https://us-central1-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(
+      const location = (env.VERTEX_AI_LOCATION || "global").trim() || "global";
+      const host =
+        location === "global"
+          ? "aiplatform.googleapis.com"
+          : `${encodeURIComponent(location)}-aiplatform.googleapis.com`;
+      endpoint = `https://${host}/v1/projects/${encodeURIComponent(
         auth.projectId
-      )}/locations/us-central1/publishers/google/models/${req.model}:generateContent`;
+      )}/locations/${encodeURIComponent(location)}/publishers/google/models/${req.model}:generateContent`;
       headers = { ...headers, Authorization: `Bearer ${auth.token}` };
       label = "Vertex AI";
       if (req.tools?.length) body = { ...baseBody, tools: req.tools };

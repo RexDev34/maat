@@ -39,7 +39,7 @@ export const updateAIConfig = onCall(CALLABLE_OPTIONS, async (request) => {
   const defaults: AIConfig = {
     businessId,
     enabled: true,
-    model: "gemini-2.5-flash",
+    model: "gemini-3.8-flash",
     language: "es",
     temperature: 0.2,
     maxOutputTokens: 768,
