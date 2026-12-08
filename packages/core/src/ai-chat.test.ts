@@ -508,7 +508,7 @@ describe('MAAT AI Chat, Human Intervention, Copilot & Security Domain Logic', ()
 
     it('validates AI configuration server-side and rejects invalid models or temperatures', () => {
       const defaultCfg = createDefaultAIConfig('biz-1');
-      expect(defaultCfg.model).toBe('gemini-2.5-flash');
+      expect(defaultCfg.model).toBe('gemini-3.8-flash');
 
       const invalid = validateAIConfigInput({
         model: 'gpt-4' as any,
@@ -519,20 +519,20 @@ describe('MAAT AI Chat, Human Intervention, Copilot & Security Domain Logic', ()
       expect(invalid.errors).toHaveLength(3);
 
       const valid = validateAIConfigInput({
-        model: 'gemini-2.5-pro',
+        model: 'gemini-3.5-flash-lite',
         temperature: 0.3,
         maxOutputTokens: 1024,
         language: 'es',
       });
       expect(valid.valid).toBe(true);
-      expect(valid.sanitized?.model).toBe('gemini-2.5-pro');
+      expect(valid.sanitized?.model).toBe('gemini-3.5-flash-lite');
     });
 
     it('tracks usage cost accurately and enforces subscription plan quotas', () => {
-      expect(estimateGeminiCostUsd({ model: 'gemini-2.5-flash' })).toBe(0);
+      expect(estimateGeminiCostUsd({ model: 'gemini-3.8-flash' })).toBe(0);
 
       const cost = estimateGeminiCostUsd({
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.8-flash',
         promptTokens: 10000,
         completionTokens: 5000,
       });

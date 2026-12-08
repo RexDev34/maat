@@ -33,15 +33,16 @@ import {
   detectPromptInjection,
   formatAssistantDisplayName,
   hasPriorAbuseWarning,
+  resolveActiveGeminiModel,
   validateToolExecutionBounds,
 } from "@maat/core";
 
 export function getFirebaseAIInstance() {
-  const backendPref = process.env.NEXT_PUBLIC_FIREBASE_AI_BACKEND || "GOOGLE_AI";
+  const backendPref = process.env.NEXT_PUBLIC_FIREBASE_AI_BACKEND || "VERTEX_AI";
   const backend =
-    backendPref === "VERTEX_AI"
-      ? new VertexAIBackend("us-central1")
-      : new GoogleAIBackend();
+    backendPref === "GOOGLE_AI"
+      ? new GoogleAIBackend()
+      : new VertexAIBackend("global");
   // Limited-use App Check tokens: short lived, and single use once replay
   // protection is turned on for AI Logic in the Firebase console.
   return getAI(app, { backend, useLimitedUseAppCheckTokens: true });
@@ -482,10 +483,11 @@ export async function runCustomerAITurnWithFirebaseAI(params: {
 
   try {
     const ai = getFirebaseAIInstance();
+    const activeModel = resolveActiveGeminiModel(config.model);
     const generativeModel = getGenerativeModel(
       ai,
       {
-        model: config.model,
+        model: activeModel,
         systemInstruction,
         tools: toolsConfig,
         generationConfig: {
@@ -591,7 +593,7 @@ export async function runCustomerAITurnWithFirebaseAI(params: {
 
     return {
       replyText: finalText,
-      model: config.model,
+      model: activeModel,
       toolsUsed,
       requestHumanHandoff,
       handoffReason,

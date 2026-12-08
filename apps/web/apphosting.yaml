@@ -117,3 +117,9 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  # Backend de Firebase AI Logic: Vertex AI (global) usa la cuenta Blaze existente con Gemini 3.5/3.8.
+  - variable: NEXT_PUBLIC_FIREBASE_AI_BACKEND
+    value: "VERTEX_AI"
+    availability:
+      - BUILD
+      - RUNTIME

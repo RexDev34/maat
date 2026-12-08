@@ -41,6 +41,7 @@ import {
   evaluateAIReplyCommit,
   evaluateControlTransition,
   formatAssistantDisplayName,
+  resolveActiveGeminiModel,
   sanitizeChatMessageContent,
   searchProductsInCatalog,
   toPublicProductSummary,
@@ -85,6 +86,7 @@ export async function getAIConfig(businessId: string): Promise<AIConfig> {
       return {
         ...createDefaultAIConfig(businessId),
         ...data,
+        model: resolveActiveGeminiModel(data.model),
         businessId,
       };
     }
@@ -1607,7 +1609,7 @@ export async function executePrivateAdminCopilotAction(params: {
   try {
     const ai = getFirebaseAIInstance();
     const model = getGenerativeModel(ai, {
-      model: config.model,
+      model: resolveActiveGeminiModel(config.model),
       systemInstruction: buildAdminCopilotSystemInstruction({
         businessName,
         businessNiche: nicheName,

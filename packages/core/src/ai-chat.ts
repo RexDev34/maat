@@ -15,11 +15,22 @@ import {
 } from '@maat/types';
 
 export const SUPPORTED_GEMINI_MODELS: readonly SupportedGeminiModel[] = [
-  'gemini-2.5-flash',
-  'gemini-2.5-pro',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
 ] as const;
+
+export type ActiveGeminiModel = 'gemini-3.8-flash' | 'gemini-3.5-flash-lite';
+
+/**
+ * Maps retired Gemini 2.x model IDs (which may still be persisted in older Firestore
+ * aiConfig documents) to their active Vertex AI replacements.
+ */
+export function resolveActiveGeminiModel(model?: string | null): ActiveGeminiModel {
+  if (model === 'gemini-3.5-flash-lite' || model === 'gemini-2.5-flash-lite') {
+    return 'gemini-3.5-flash-lite';
+  }
+  return 'gemini-3.8-flash';
+}
 
 export const ALL_CUSTOMER_TOOLS: readonly CustomerToolName[] = [
   'searchProducts',
@@ -124,7 +135,7 @@ export function createDefaultAIConfig(businessId: string, now: any = new Date())
   return {
     businessId,
     enabled: true,
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.8-flash',
     language: 'es',
     temperature: 0.5,
     maxOutputTokens: 768,
@@ -1080,13 +1091,15 @@ export function estimateGeminiCostUsd(params: {
 
   // Rates per 1M tokens in USD
   const rates: Record<SupportedGeminiModel, { inputPer1M: number; outputPer1M: number }> = {
+    'gemini-3.8-flash': { inputPer1M: 0.15, outputPer1M: 0.6 },
+    'gemini-3.5-flash-lite': { inputPer1M: 0.075, outputPer1M: 0.3 },
     'gemini-2.5-flash': { inputPer1M: 0.15, outputPer1M: 0.6 },
     'gemini-2.5-pro': { inputPer1M: 1.25, outputPer1M: 10.0 },
     'gemini-2.5-flash-lite': { inputPer1M: 0.075, outputPer1M: 0.3 },
     'gemini-2.0-flash': { inputPer1M: 0.1, outputPer1M: 0.4 },
   };
 
-  const modelRate = rates[params.model] || rates['gemini-2.5-flash'];
+  const modelRate = rates[params.model] || rates['gemini-3.8-flash'];
   const cost =
     (promptTokens / 1_000_000) * modelRate.inputPer1M +
     (completionTokens / 1_000_000) * modelRate.outputPer1M;
