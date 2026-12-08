@@ -64,3 +64,31 @@ test("bumpWindowReplies no muta el estado de entrada", () => {
   bumpWindowReplies(state);
   assert.deepEqual(state, { startedAt: NOW, replies: 0 });
 });
+
+// ------------------------------------------------------------------ claimAIWindow: motivo de rechazo
+import { claimAIWindow } from "../lib/chat/aiWindow.js";
+
+test("claimAIWindow: dos precondiciones perdidas seguidas → contention (sin cobrar)", async () => {
+  const snap = { exists: true, updateTime: "t0", get: () => undefined };
+  let updates = 0;
+  const convRef = {
+    update: async () => {
+      updates++;
+      throw Object.assign(new Error("precondicion"), { code: 9 });
+    },
+    get: async () => snap,
+  };
+  const r = await claimAIWindow({ businessId: "biz_x", convRef, convSnap: snap, nowMs: NOW });
+  assert.deepEqual(r, { granted: false, opened: false, reason: "contention" });
+  assert.equal(updates, 2);
+});
+
+test("claimAIWindow: ventana topada → capped sin escribir", async () => {
+  const snap = { exists: true, updateTime: "t0", get: () => ({ startedAt: NOW - HOUR, replies: 40 }) };
+  const convRef = {
+    update: async () => assert.fail("no debe escribir"),
+    get: async () => snap,
+  };
+  const r = await claimAIWindow({ businessId: "biz_x", convRef, convSnap: snap, nowMs: NOW });
+  assert.deepEqual(r, { granted: false, opened: false, reason: "capped" });
+});

@@ -19,13 +19,13 @@ import { verifyConversationAccess } from "../security/ownership";
 import { enforceRateLimit } from "../security/rateLimits";
 import { resolveBusinessPlanAndLimits } from "../security/entitlements";
 import { limitReachedMessage } from "../shared/plans";
-import { claimAIWindow, releaseOpenedWindow } from "./aiWindow";
+import { AI_WINDOW_MAX_REPLIES, claimAIWindow, releaseOpenedWindow } from "./aiWindow";
 import {
   requireNonEmptyString,
   validateMessageContent,
   validateRequestId,
 } from "../security/validation";
-import { invalidArgumentError, notFoundError, resourceExhaustedError } from "../shared/errors";
+import { invalidArgumentError, notFoundError, resourceExhaustedError, throwHttpsError } from "../shared/errors";
 import { dispatchChatNotification } from "../notifications/fcm";
 import { writeAuditEvent } from "../security/authorization";
 
@@ -67,6 +67,19 @@ export const commitAIReply = onCall(
       convSnap: await convRef.get(),
       nowMs: windowNow,
     });
+    if (!claim.granted && claim.reason === "capped") {
+      // Tope por conversacion (40 respuestas en 24 h), no el limite mensual del plan.
+      resourceExhaustedError(
+        "Esta conversacion llego al maximo de respuestas de IA por hoy. Continua un miembro del equipo.",
+        { code: "CONVERSATION_AI_CAP", limit: AI_WINDOW_MAX_REPLIES }
+      );
+    }
+    if (!claim.granted && claim.reason === "contention") {
+      // Otra solicitud cambio la conversacion a la vez; el cliente puede reintentar.
+      throwHttpsError("aborted", "La conversacion cambio mientras se guardaba la respuesta. Reintenta.", {
+        code: "CONVERSATION_BUSY",
+      });
+    }
     if (!claim.granted) {
       const { plan, limits } = await resolveBusinessPlanAndLimits(businessId);
       resourceExhaustedError(limitReachedMessage("aiQueriesPerMonth", plan, limits.monthlyAiReplies), {

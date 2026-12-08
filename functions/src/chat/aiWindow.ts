@@ -82,6 +82,21 @@ function isResourceExhausted(err: unknown): boolean {
 }
 
 /**
+ * Motivo de un claim negado:
+ * - `capped`: la ventana vigente llego a su tope (respuestas o intentos); no se cobra.
+ * - `no_quota`: el negocio no tiene consultas de IA del mes.
+ * - `contention`: otra solicitud cambio el doc dos veces seguidas; se puede reintentar.
+ */
+export type ClaimDenial = "capped" | "no_quota" | "contention";
+
+export interface ClaimResult {
+  granted: boolean;
+  opened: boolean;
+  /** Solo cuando `granted` es false. */
+  reason?: ClaimDenial;
+}
+
+/**
  * Decide si la conversacion puede usar IA ahora. Solo cobra (`aiQueries` + 1) quien logra abrir
  * la ventana: si dos mensajes llegan a la vez, el que pierde la precondicion relee y usa la
  * ventana que abrio el otro sin cobrar. Si no hay cuota, deshace la ventana y niega.
@@ -91,7 +106,7 @@ export async function claimAIWindow(params: {
   convRef: DocumentReference;
   convSnap: DocumentSnapshot;
   nowMs: number;
-}): Promise<{ granted: boolean; opened: boolean }> {
+}): Promise<ClaimResult> {
   const { businessId, convRef, nowMs } = params;
   let snap = params.convSnap;
 
@@ -99,19 +114,19 @@ export async function claimAIWindow(params: {
     if (attempt > 0) snap = await convRef.get();
     const decision = decideAIWindow(windowOf(snap), nowMs);
     if (decision === "use") return { granted: true, opened: false };
-    if (decision === "capped") return { granted: false, opened: false };
+    if (decision === "capped") return { granted: false, opened: false, reason: "capped" };
     if (!(await tryOpenWindow(convRef, snap, nowMs))) continue;
 
     try {
       await consumeQuota(businessId, "aiQueries", 1);
     } catch (err) {
       await convRef.update({ aiWindow: FieldValue.delete() });
-      if (isResourceExhausted(err)) return { granted: false, opened: false };
+      if (isResourceExhausted(err)) return { granted: false, opened: false, reason: "no_quota" };
       throw err;
     }
     return { granted: true, opened: true };
   }
-  return { granted: false, opened: false };
+  return { granted: false, opened: false, reason: "contention" };
 }
 
 /**

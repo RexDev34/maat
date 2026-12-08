@@ -110,7 +110,7 @@ test("sin cuota: granted false y sin aiWindow despues", { skip }, async () => {
 
   const result = await aiWindow.claimAIWindow({ businessId: bid, convRef, convSnap, nowMs: Date.now() });
 
-  assert.deepEqual(result, { granted: false, opened: false });
+  assert.deepEqual(result, { granted: false, opened: false, reason: "no_quota" });
   const after = await convRef.get();
   assert.equal(after.get("aiWindow"), undefined);
   assert.equal(after.get("status"), "open");
@@ -128,7 +128,7 @@ test("ventana vigente: se usa sin cobrar; topada: se niega sin cobrar", { skip }
 
   await convRef.set({ aiWindow: { startedAt: nowMs - 60_000, replies: 40 } });
   const capped = await aiWindow.claimAIWindow({ businessId: bid, convRef, convSnap: await convRef.get(), nowMs });
-  assert.deepEqual(capped, { granted: false, opened: false });
+  assert.deepEqual(capped, { granted: false, opened: false, reason: "capped" });
   assert.equal(await aiQueriesOf(bid), 0);
 });
 

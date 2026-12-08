@@ -103,7 +103,25 @@ test("ventana con 40 respuestas: resource-exhausted y sin cobro", { skip }, asyn
   const convId = uid("conv");
   await seed(bid, convId, { aiWindow: { startedAt: Date.now() - 1000, replies: 40 } });
 
-  await assert.rejects(() => commit(bid, convId, 1), (err) => err.code === "resource-exhausted");
+  await assert.rejects(
+    () => commit(bid, convId, 1),
+    (err) => err.code === "resource-exhausted" && err.details?.code === "CONVERSATION_AI_CAP"
+  );
+  assert.equal(await aiQueriesOf(bid), 0);
+});
+
+test("sin cuota mensual: resource-exhausted con PLAN_LIMIT_REACHED", { skip }, async () => {
+  const bid = uid("biz");
+  const convId = uid("conv");
+  await seed(bid, convId);
+  await db.doc(`businesses/${bid}`).update({
+    effectiveLimits: { ...plans.getEffectiveLimits("starter"), aiQueriesPerMonth: 0 },
+  });
+
+  await assert.rejects(
+    () => commit(bid, convId, 1),
+    (err) => err.code === "resource-exhausted" && err.details?.code === "PLAN_LIMIT_REACHED"
+  );
   assert.equal(await aiQueriesOf(bid), 0);
 });
 
