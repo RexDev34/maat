@@ -18,6 +18,7 @@ import {
   validateRequestId,
 } from "../security/validation";
 import { notFoundError } from "../shared/errors";
+import { appendTurns } from "./conversationMemory";
 import { dispatchChatNotification } from "../notifications/fcm";
 
 export const sendAdminMessage = onCall(
@@ -107,6 +108,10 @@ export const sendAdminMessage = onCall(
         lastMessageSenderType: "ADMIN",
         unreadByAdmin: 0,
         unreadByCustomer: (conv.unreadByCustomer || 0) + 1,
+        recentTurns: appendTurns(
+          (conv as unknown as Record<string, unknown>).recentTurns,
+          { role: "staff", text: content, at: now.getTime() }
+        ),
         pendingSuggestion: null,
         typingByAdminAt: null,
         updatedAt: now,

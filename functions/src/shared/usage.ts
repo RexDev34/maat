@@ -11,12 +11,12 @@ export function estimateCostUsd(
   if (safePrompt === 0 && safeCompletion === 0) return 0;
 
   const rates: Record<SupportedGeminiModel, { inputPer1M: number; outputPer1M: number }> = {
-    "gemini-2.5-flash-lite": { inputPer1M: 0.1, outputPer1M: 0.4 },
     "gemini-3.5-flash-lite": { inputPer1M: 0.3, outputPer1M: 2.5 },
+    // Precio desde 2027-01-01 (0.75 / 3.75 hasta 2026-12-31).
     "gemini-3.8-flash": { inputPer1M: 1.5, outputPer1M: 7.5 },
   };
 
-  const rate = rates[model] || rates["gemini-2.5-flash-lite"];
+  const rate = rates[model] || rates["gemini-3.5-flash-lite"];
   const cost =
     (safePrompt / 1_000_000) * rate.inputPer1M +
     (safeCompletion / 1_000_000) * rate.outputPer1M;
@@ -42,7 +42,7 @@ export async function recordAIUsageMetrics(params: {
 }): Promise<void> {
   const period = getCurrentMonthPeriodKey();
   const usageRef = paths.aiUsage(params.businessId, period);
-  const modelKey = params.model || "gemini-2.5-flash-lite";
+  const modelKey = params.model || "gemini-3.5-flash-lite";
 
   const promptTokens = typeof params.promptTokens === "number" ? Math.max(0, params.promptTokens) : 0;
   const completionTokens =

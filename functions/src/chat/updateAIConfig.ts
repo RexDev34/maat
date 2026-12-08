@@ -39,7 +39,7 @@ export const updateAIConfig = onCall(CALLABLE_OPTIONS, async (request) => {
   const defaults: AIConfig = {
     businessId,
     enabled: true,
-    model: "gemini-2.5-flash-lite",
+    model: "gemini-3.5-flash-lite",
     language: "es",
     temperature: 0.2,
     maxOutputTokens: 768,
@@ -56,6 +56,8 @@ export const updateAIConfig = onCall(CALLABLE_OPTIONS, async (request) => {
     greetingMessage: "Hola. Soy el asistente virtual del negocio. Como puedo ayudarte hoy?",
     fallbackMessage:
       "No cuento con informacion verificada para responder con certeza. Solicito el apoyo de un asesor humano.",
+    // Chat de la app: respuestas redactadas por IA. Apagado por defecto (plantillas de siempre).
+    assistantRedaction: false,
     createdAt: existingSnap.exists ? existingSnap.data()?.createdAt || now : now,
     updatedAt: now,
     updatedBy: member.uid,
@@ -83,6 +85,7 @@ export const updateAIConfig = onCall(CALLABLE_OPTIONS, async (request) => {
       enabled: mergedConfig.enabled,
       model: mergedConfig.model,
       enabledToolsCount: mergedConfig.enabledTools.length,
+      assistantRedaction: mergedConfig.assistantRedaction === true,
     },
   });
 

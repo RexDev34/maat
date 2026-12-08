@@ -2,6 +2,12 @@ import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { limitsOf } from "../plans/tenant";
 import { db, FieldValue } from "../shared/firestore";
 import { getServerCached, invalidateServerCache } from "../shared/cache";
+import {
+  syncIndexEntry,
+  toIndexedProduct,
+  toIndexedService,
+} from "../business-tools/assistantIndex";
+import { logger } from "firebase-functions/v2";
 
 const BIZ_META_TTL_MS = 5 * 60_000;
 
@@ -572,6 +578,17 @@ export const onProductWritten = onDocumentWritten(
 
     invalidateServerCache(`biz_products:${businessId}`);
 
+    // Indice del asistente (AS-08). Un fallo aqui nunca debe romper la sincronizacion publica.
+    try {
+      const entry = after ? toIndexedProduct(productId, after) : null;
+      const prev = before ? toIndexedProduct(productId, before) : null;
+      if (stableSerialize(entry) !== stableSerialize(prev)) {
+        await syncIndexEntry(businessId, "products", productId, entry);
+      }
+    } catch (err) {
+      logger.error("assistantIndex: fallo al sincronizar producto", { businessId, productId, err: String(err) });
+    }
+
     const publicRef = db
       .collection("publicCatalog")
       .doc(businessId)
@@ -633,6 +650,17 @@ export const onServiceWritten = onDocumentWritten(
     const after = event.data?.after?.data();
 
     invalidateServerCache(`biz_services:${businessId}`);
+
+    // Indice del asistente (AS-08). Un fallo aqui nunca debe romper la sincronizacion publica.
+    try {
+      const entry = after ? toIndexedService(serviceId, after) : null;
+      const prev = before ? toIndexedService(serviceId, before) : null;
+      if (stableSerialize(entry) !== stableSerialize(prev)) {
+        await syncIndexEntry(businessId, "services", serviceId, entry);
+      }
+    } catch (err) {
+      logger.error("assistantIndex: fallo al sincronizar servicio", { businessId, serviceId, err: String(err) });
+    }
 
     const publicRef = db
       .collection("publicCatalog")

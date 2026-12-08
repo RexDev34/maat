@@ -11,10 +11,17 @@ export const CALLABLE_OPTIONS = {
 };
 
 export const SUPPORTED_MODELS: readonly SupportedGeminiModel[] = [
-  "gemini-2.5-flash-lite",
   "gemini-3.5-flash-lite",
   "gemini-3.8-flash",
 ];
+
+/**
+ * Modelo permitido para el chat con clientes. El cliente web elige el modelo, asi que se recorta:
+ * solo `gemini-3.8-flash` se respeta; cualquier otro valor cae al mas barato.
+ */
+export function clampCustomerModel(requested: unknown): "gemini-3.5-flash-lite" | "gemini-3.8-flash" {
+  return requested === "gemini-3.8-flash" ? "gemini-3.8-flash" : "gemini-3.5-flash-lite";
+}
 
 export const ALL_CUSTOMER_TOOLS: readonly CustomerToolName[] = [
   "searchProducts",

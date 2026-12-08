@@ -633,6 +633,16 @@
           "queryScope": "COLLECTION_GROUP"
         }
       ]
+    },
+    {
+      "collectionGroup": "chunks",
+      "fieldPath": "products",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "chunks",
+      "fieldPath": "services",
+      "indexes": []
     }
   ]
 }

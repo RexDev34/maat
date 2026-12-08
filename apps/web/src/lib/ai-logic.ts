@@ -29,6 +29,7 @@ import {
   buildBoundedConversationContext,
   buildNaturalSmallTalkReply,
   FALLBACK_GEMINI_MODEL,
+  resolveGeminiModel,
   classifyCustomerMessageIntent,
   detectAbusiveLanguage,
   detectPromptInjection,
@@ -357,6 +358,7 @@ export interface CustomerToolExecutor {
   (toolName: CustomerToolName, args: Record<string, any>): Promise<Record<string, any>>;
 }
 
+
 export interface CustomerAITurnResult {
   replyText: string;
   model: SupportedGeminiModel;
@@ -518,7 +520,7 @@ export async function runCustomerAITurnWithFirebaseAI(params: {
         { timeout: AI_CHAT_LIMITS.TOOL_TIMEOUT_MS * 2 }
       ).startChat({ history: chatHistory });
 
-    let modelUsed = config.model;
+    let modelUsed = resolveGeminiModel(config.model);
     let chat = startChat(modelUsed);
     // Suma el consumo de todas las vueltas del turno: cada llamada se cobra completa.
     const tokens = { prompt: 0, completion: 0, total: 0 };

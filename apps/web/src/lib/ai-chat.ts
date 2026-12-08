@@ -1025,7 +1025,16 @@ export async function triggerAIForConversationTurn(params: {
     ? convSnap.data()?.summary || null
     : null;
 
-  await assertAIQuota(businessId);
+  // Una ventana abierta (24 h, 40 respuestas) ya esta cobrada; solo abrir otra gasta cupo.
+  const aiWindow = convSnap.exists() ? convSnap.data()?.aiWindow : null;
+  const windowIsCurrent = aiWindow && Date.now() - aiWindow.startedAt < 24 * 60 * 60 * 1000;
+  if (!windowIsCurrent) {
+    await assertAIQuota(businessId);
+  } else if (aiWindow.replies >= 40) {
+    throw new Error(
+      "Esta conversacion llego al maximo de respuestas de IA por hoy. Continua un miembro del equipo."
+    );
+  }
 
   const aiTurn = await runCustomerAITurnWithFirebaseAI({
     businessId,

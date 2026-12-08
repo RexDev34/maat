@@ -12,6 +12,7 @@ import { verifyConversationAccess } from "../security/ownership";
 import { verifyBusinessMember } from "../security/authorization";
 import { enforceRateLimit } from "../security/rateLimits";
 import { permissionDeniedError } from "../shared/errors";
+import { readAssistantIndex, indexedToDoc } from "./assistantIndex";
 
 const BIZ_META_TTL_MS = 5 * 60_000;
 const AI_CONFIG_TTL_MS = 2 * 60_000;
@@ -211,6 +212,12 @@ export async function getCachedActiveProductDocs(
   return getServerCached<Array<{ id: string; data: Record<string, any> }>>(
     `biz_products:${businessId}`,
     async () => {
+      // Indice compacto (AS-08): sin tope de 200 y sin leer producto por producto.
+      const index = await readAssistantIndex(businessId).catch(() => null);
+      if (index?.hasIndex) {
+        return index.products.filter((p) => p.isActive !== false).map(indexedToDoc);
+      }
+      // Respaldo para negocios aun sin indice.
       const snap = await paths.products(businessId).limit(200).get();
       return snap.docs
         .filter((d) => d.data().isActive !== false)
@@ -241,6 +248,11 @@ export async function getCachedPublicServiceDocs(
   return getServerCached<Array<{ id: string; data: Record<string, any> }>>(
     `biz_services:${businessId}`,
     async () => {
+      const index = await readAssistantIndex(businessId).catch(() => null);
+      if (index?.hasIndex) {
+        return index.services.filter((x) => x.isPublic !== false).map(indexedToDoc);
+      }
+      // Respaldo para negocios aun sin indice.
       const snap = await paths.services(businessId).limit(100).get();
       return snap.docs
         .filter((d) => d.data().isPublic !== false)

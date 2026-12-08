@@ -298,3 +298,14 @@ describe('mover un colaborador entre sucursales', () => {
     await assertFails(move(FOREIGN));
   });
 });
+
+describe('assistantIndex es solo de servidor', () => {
+  it('ni el dueno ni un anonimo leen o escriben', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `assistantIndex/${BID}/chunks/0`), { products: {} });
+    });
+    await assertFails(getDoc(doc(owner(), `assistantIndex/${BID}/chunks/0`)));
+    await assertFails(setDoc(doc(owner(), `assistantIndex/${BID}/chunks/0`), { products: {} }));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), `assistantIndex/${BID}`)));
+  });
+});

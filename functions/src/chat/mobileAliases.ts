@@ -4,6 +4,7 @@ import { CALLABLE_OPTIONS, CHAT_LIMITS } from "../shared/constants";
 import { db, paths, FieldValue, Timestamp } from "../shared/firestore";
 import { getServerCached } from "../shared/cache";
 import {
+  getCachedAIConfig,
   getCachedActiveProductDocs,
   getCachedBusinessMeta,
   getCachedPublicServiceDocs,
@@ -24,11 +25,14 @@ import {
 import {
   IncomingChatImage,
   analyzePartImagesAndQuote,
+  buildPhotoWithoutQuotaReply,
   toPersistedImageAttachments,
   validateIncomingChatImages,
 } from "./imagePartAnalyzer";
 import {
   ChatMessageMetadata,
+  type PriorMessageLike,
+  type ReplyEngineResult,
   ServiceOrderLookupRecord,
   extractFolioCandidate,
   formatAssistantDisplayName,
@@ -37,6 +41,19 @@ import {
   isAbusiveText,
   normalizeIntentText,
 } from "./mobileReplyEngine";
+import { appendTurns, readRecentTurns, type RecentTurn } from "./conversationMemory";
+import { claimAIWindow, decideAIWindow, releaseOpenedWindow } from "./aiWindow";
+import { REDACTION_MODEL, redactReply, type RedactionInput } from "./replyRedactor";
+import { allowsNewWindow, chooseReply, redactionDocFields, type ReplyChoice, type ReplySource } from "./chooseReply";
+import { recordAIUsageMetrics } from "../shared/usage";
+import { resolveBusinessPlanAndLimits } from "../security/entitlements";
+import { getAIRuntimeSettings } from "../shared/plans";
+
+/**
+ * chatSendCustomerMessage puede analizar fotos (timeout de Gemini de 35 s) y redactar (6 s):
+ * 45 s cubre ambos sin cobrar un cuelgue hasta 60 s. Solo para esta funcion del chat.
+ */
+const CHAT_SEND_CALLABLE_OPTIONS = { ...CALLABLE_OPTIONS, timeoutSeconds: 45 };
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -227,15 +244,9 @@ async function generateCatalogGroundedReply(
   userQuery: string,
   priorMessages: Array<{ senderType?: string; content?: string; text?: string }> = [],
   customerName?: string | null,
-  images: IncomingChatImage[] = []
-): Promise<{
-  replyText: string;
-  businessName: string;
-  assistantName: string;
-  metadata?: ChatMessageMetadata;
-  escalateToHuman?: boolean;
-  handoffReason?: string;
-}> {
+  images: IncomingChatImage[] = [],
+  chargePhotoQuota = true
+): Promise<ReplyEngineResult & { analysisFailed?: boolean }> {
   const biz = await getCachedBusinessMeta(businessId);
   const businessName = biz.name || "nuestro negocio";
 
@@ -251,6 +262,7 @@ async function generateCatalogGroundedReply(
       userMessage: userQuery,
       customerName,
       images,
+      chargeQuota: chargePhotoQuota,
       products: productDocs.map((d) => ({ id: d.id, ...d.data })),
       services: serviceDocs.map((d) => ({ id: d.id, ...d.data })),
     });
@@ -427,6 +439,10 @@ export const chatStartConversation = onCall(
       });
     }
 
+    // Memoria corta: igual que chatSendCustomerMessage, sobre el doc ya leido (cero lecturas extra).
+    const priorTurns = existingConv.exists ? existingConv.data()?.recentTurns : undefined;
+    const customerTurn: RecentTurn = { role: "customer", text: previewText, at: nowMs };
+
     if (hasPayload && !existingMsgSnap?.exists) {
       batch.set(msgRef, {
         id: msgId,
@@ -481,6 +497,11 @@ export const chatStartConversation = onCall(
             lastMessageSenderType: "AI",
             typingByCustomerAt: null,
             updatedAt: Timestamp.fromMillis(aiAt),
+            recentTurns: appendTurns(priorTurns, customerTurn, {
+              role: "assistant",
+              text: aiResult.replyText,
+              at: aiAt,
+            }),
           },
           { merge: true }
         );
@@ -504,6 +525,7 @@ export const chatStartConversation = onCall(
             lastMessageAt: FieldValue.serverTimestamp(),
             typingByCustomerAt: null,
             updatedAt: FieldValue.serverTimestamp(),
+            recentTurns: appendTurns(priorTurns, customerTurn),
           },
           { merge: true }
         );
@@ -540,7 +562,7 @@ export const chatStartConversation = onCall(
 );
 
 export const chatSendCustomerMessage = onCall(
-  CALLABLE_OPTIONS,
+  CHAT_SEND_CALLABLE_OPTIONS,
   async (request) => {
     const data = (request.data || {}) as {
       slug?: string;
@@ -583,8 +605,8 @@ export const chatSendCustomerMessage = onCall(
     const convRef = paths.conversation(businessId, convId);
     const msgRef = paths.messages(businessId, convId).doc(msgId);
 
-    // Parallelize rate-limit check, conversation read, and idempotency check (saves 2 RTTs)
-    const [convSnap, existingMsgSnap] = await Promise.all([
+    // Parallelize rate-limit check, conversation read, idempotency check and AI config (cached)
+    const [convSnap, existingMsgSnap, , aiConfig] = await Promise.all([
       convRef.get(),
       msgRef.get(),
       enforceRateLimit({
@@ -592,7 +614,10 @@ export const chatSendCustomerMessage = onCall(
         actorUid,
         bucket: "customer_message",
       }),
+      getCachedAIConfig(businessId).catch(() => null),
     ]);
+    // Interruptor por negocio (default apagado = comportamiento y documentos de siempre, sin cobro).
+    const redactionOn = aiConfig?.assistantRedaction === true;
 
     let convData = convSnap.data();
     let callerUid: string;
@@ -673,13 +698,23 @@ export const chatSendCustomerMessage = onCall(
       updatedAt: Timestamp.fromMillis(nowMs),
     };
 
+    // Memoria corta de la conversacion: viaja en el doc que ya se leyo (cero lecturas extra).
+    const customerTurn: RecentTurn = { role: "customer", text: previewText, at: nowMs };
+    convUpdates.recentTurns = appendTurns(convData?.recentTurns, customerTurn);
+
     if (!convSnap.exists) {
-      batch.set(convRef, {
-        ...convData,
-        unreadByAdmin: 0,
-        createdAt: Timestamp.fromMillis(nowMs),
-        ...convUpdates,
-      });
+      // merge: claimAIWindow pudo crear el doc con `aiWindow`; un set sin merge la borraria y el
+      // siguiente mensaje volveria a cobrar. Sin interruptor el doc no existe y el resultado es igual.
+      batch.set(
+        convRef,
+        {
+          ...convData,
+          unreadByAdmin: 0,
+          createdAt: Timestamp.fromMillis(nowMs),
+          ...convUpdates,
+        },
+        { merge: true }
+      );
     }
 
     batch.set(msgRef, {
@@ -700,29 +735,106 @@ export const chatSendCustomerMessage = onCall(
     });
 
     let escalationReason: string | null = null;
+    let releaseWindow = false;
+    let redactionUsage: ReplyChoice["usage"] | null = null;
 
     if (effectiveControlMode === "AI_ACTIVE") {
-      // Only fetch prior messages when checking repeat abusive language (saves 12 reads + 1 RTT on normal messages)
-      let priorMsgs: Array<{ senderType?: string; content?: string; text?: string }> = [];
-      if (text && isAbusiveText(text)) {
-        const priorSnap = await paths
-          .messages(businessId, convId)
-          .orderBy("createdAt", "desc")
-          .limit(12)
-          .get()
-          .catch(() => null);
-        priorMsgs = (priorSnap?.docs || [])
-          .filter((d) => d.id !== msgId)
-          .map((d) => d.data() as { senderType?: string; content?: string; text?: string });
+      // La memoria corta del doc de la conversacion sustituye la consulta de mensajes previos.
+      const priorMsgs: PriorMessageLike[] = readRecentTurns(convData).map((t) => ({
+        senderType:
+          t.role === "customer" ? "CUSTOMER" : t.role === "assistant" ? "AI" : "ADMIN",
+        content: t.text,
+        text: t.text,
+      }));
+
+      let aiResult: ReplyEngineResult & { analysisFailed?: boolean };
+      let replySource: ReplySource = "template";
+      let countReply = false;
+      // Se llamo a Gemini dentro de la ventana (foto o redaccion): suma aiWindow.attempts.
+      let countAttempt = false;
+
+      if (redactionOn && images.length > 0) {
+        // Decision 5: la foto abre o usa la ventana y cuenta como 1 respuesta; sin cuota, a una persona.
+        const claim = await claimAIWindow({ businessId, convRef, convSnap, nowMs }).catch((err) => {
+          console.error("[chatSendCustomerMessage] claimAIWindow (foto) fallo:", err?.message || err);
+          return { granted: false, opened: false };
+        });
+        if (!claim.granted) {
+          const biz = await getCachedBusinessMeta(businessId);
+          aiResult = buildPhotoWithoutQuotaReply(biz.name);
+        } else {
+          countAttempt = true;
+          try {
+            aiResult = await generateCatalogGroundedReply(businessId, text, priorMsgs, customerName, images, false);
+          } catch (err) {
+            if (claim.opened) await releaseOpenedWindow(businessId, convRef, nowMs).catch(() => false);
+            throw err;
+          }
+          if (aiResult.analysisFailed) {
+            releaseWindow = claim.opened;
+          } else {
+            replySource = "ai";
+            countReply = true;
+          }
+        }
+      } else {
+        // Instrucciones propias solo si el plan las permite; la consulta del plan va en paralelo
+        // con el motor y solo con el interruptor encendido.
+        const customInstructionsAllowed: Promise<boolean> =
+          redactionOn && aiConfig?.businessInstructions
+            ? resolveBusinessPlanAndLimits(businessId)
+                .then(({ plan }) => getAIRuntimeSettings(plan).customInstructionsAllowed)
+                .catch(() => false)
+            : Promise.resolve(false);
+
+        aiResult = await generateCatalogGroundedReply(businessId, text, priorMsgs, customerName, images);
+
+        if (redactionOn) {
+          // Aqui no hay fotos: con interruptor encendido las fotos van por la rama de arriba.
+          const engine = aiResult;
+          const biz = await getCachedBusinessMeta(businessId);
+          const input: RedactionInput = {
+            businessName: engine.businessName,
+            assistantName: engine.assistantName,
+            city: biz.city || null,
+            language: aiConfig?.language === "en" ? "en" : "es",
+            customInstructions: (await customInstructionsAllowed) ? aiConfig?.businessInstructions || null : null,
+            recentTurns: readRecentTurns(convData),
+            customerMessage: text,
+            facts: engine.facts,
+            templateText: engine.replyText,
+          };
+          const choice: ReplyChoice = await chooseReply({
+            aiConfig,
+            engine,
+            window: async () => {
+              // Folio: se redacta solo con ventana activa; no abre una nueva (spec 6.6).
+              if (!allowsNewWindow(engine.intent) && decideAIWindow(convData?.aiWindow, nowMs) !== "use") {
+                return { granted: false, opened: false };
+              }
+              return claimAIWindow({ businessId, convRef, convSnap, nowMs });
+            },
+            redact: (i) => redactReply(i),
+            input,
+          });
+          aiResult = { ...engine, replyText: choice.text };
+          replySource = choice.source;
+          countReply = choice.source === "ai";
+          countAttempt = choice.attempted;
+          releaseWindow = choice.releaseWindow;
+          redactionUsage = choice.usage ?? null;
+        }
       }
 
-      const aiResult = await generateCatalogGroundedReply(
-        businessId,
-        text,
-        priorMsgs,
-        customerName,
-        images
-      );
+      const docFields = redactionDocFields({
+        redactionOn,
+        source: replySource,
+        countReply,
+        countAttempt,
+        convExists: convSnap.exists,
+      });
+      Object.assign(convUpdates, docFields.conversation);
+
       const aiMsgId = `ai_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
       const aiAt = Math.max(Date.now(), nowMs + 1);
 
@@ -738,10 +850,16 @@ export const chatSendCustomerMessage = onCall(
         text: aiResult.replyText,
         content: aiResult.replyText,
         ...(aiResult.metadata ? { metadata: aiResult.metadata } : {}),
+        ...docFields.message,
         at: aiAt,
         createdAt: Timestamp.fromMillis(aiAt),
       });
 
+      convUpdates.recentTurns = appendTurns(convData?.recentTurns, customerTurn, {
+        role: "assistant",
+        text: aiResult.replyText,
+        at: aiAt,
+      });
       convUpdates.lastMessage = aiResult.replyText.slice(0, 240);
       convUpdates.lastMessagePreview = aiResult.replyText.slice(0, 120);
       convUpdates.lastMessageAt = Timestamp.fromMillis(aiAt);
@@ -807,6 +925,32 @@ export const chatSendCustomerMessage = onCall(
     }
 
     await Promise.all(parallelOps);
+
+    // Despues del commit: devolver una ventana abierta para una respuesta que salio como plantilla
+    // (condicional: no toca una ventana que otra solicitud ya uso) y registrar el uso del redactor.
+    const afterCommit: Promise<unknown>[] = [];
+    if (releaseWindow) {
+      afterCommit.push(
+        releaseOpenedWindow(businessId, convRef, nowMs).catch((err) => {
+          console.error("[chatSendCustomerMessage] releaseOpenedWindow fallo:", err?.message || err);
+        })
+      );
+    }
+    if (redactionUsage) {
+      afterCommit.push(
+        recordAIUsageMetrics({
+          businessId,
+          model: REDACTION_MODEL,
+          // Tambien en caidas a plantilla con tokens: el costo se registra aunque no se publique.
+          aiReplyCount: redactionUsage.aiReplyCount,
+          promptTokens: redactionUsage.promptTokens,
+          completionTokens: redactionUsage.completionTokens,
+          totalTokens: redactionUsage.promptTokens + redactionUsage.completionTokens,
+          latencyMs: redactionUsage.latencyMs,
+        }).catch(() => {})
+      );
+    }
+    if (afterCommit.length > 0) await Promise.all(afterCommit);
 
     return {
       success: true,

@@ -97,6 +97,13 @@ export function validateAndSanitizeAIConfig(
     sanitized.dynamicKnowledge = Boolean(input.dynamicKnowledge);
   }
 
+  if (input.assistantRedaction !== undefined) {
+    if (typeof input.assistantRedaction !== "boolean") {
+      invalidArgumentError("assistantRedaction debe ser booleano.");
+    }
+    sanitized.assistantRedaction = input.assistantRedaction;
+  }
+
   if (input.humanIntervention !== undefined) {
     sanitized.humanIntervention = {
       autoEscalateOnUncertainty: Boolean(input.humanIntervention.autoEscalateOnUncertainty),
