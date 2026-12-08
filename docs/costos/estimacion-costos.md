@@ -1,26 +1,77 @@
-# Estimación de costos de MAAT (7 de diciembre de 2026)
+# Costos de MAAT (actualizado el 7 de diciembre de 2026, tras el despliegue)
 
-Estimación, no factura. Los precios vienen de las páginas oficiales o de búsquedas web; el consumo por negocio es un supuesto, porque todavía no hay tráfico real medido. Tipo de cambio: 19.79 MXN por USD.
+Los tokens del chat de la app están **medidos** (36 conversaciones de prueba contra Vertex). El resto del consumo es supuesto: aún no hay tráfico real. Tipo de cambio: 19.79 MXN por USD.
 
-## Precios usados
+## Comprobación de la IA en producción
 
-| Concepto | Precio | Sin costo |
-| --- | --- | --- |
-| Gemini 2.5 Flash-Lite (predeterminado) | USD 0.10 entrada / 0.40 salida por millón de tokens | nivel gratuito limitado |
-| Gemini 3.5 Flash-Lite (respaldo e imágenes) | 0.30 / 2.50 | nivel gratuito limitado |
-| Gemini 3.8 Flash | 0.75 / 3.75 hasta el 31-dic-2026; 1.50 / 7.50 desde 2027 | nivel gratuito limitado |
-| Búsqueda de Google (cotizar fotos) | USD 14 por 1,000 | 5,000 al mes |
-| Firebase AI Logic | 0 (se paga solo Gemini) | |
-| Firestore `nam5` | lecturas 0.06 y escrituras 0.18 por 100 mil; 0.18 por GiB-mes | 50 mil lecturas y 20 mil escrituras al día, 1 GiB |
-| Cloud Run (Functions y App Hosting) | 0.000024 por vCPU-s, 0.0000025 por GiB-s, 0.40 por millón de solicitudes | 180 mil vCPU-s, 360 mil GiB-s, 2 millones |
-| Tráfico de App Hosting | 0.15 a 0.20 por GiB | 10 GiB al mes |
-| Storage | aprox. 0.026 por GB-mes, 0.12 por GB descargado | 5 GB, 100 GB al mes |
-| Authentication, FCM, App Check | 0 | Auth hasta 50 mil usuarios al mes |
-| Stripe México | 3.6% + MXN 3, más 0.7% de Billing (sin IVA) | |
+| Prueba | Resultado |
+| --- | --- |
+| Web de producción, AI Logic con App Check, 3.5 Flash-Lite | 200 |
+| Igual con 3.8 Flash | 200 (85 tokens de razonamiento para responder "ok") |
+| Sin token de App Check | 401 (protegido) |
+| Servidor, redactor del chat (36 casos) | 36 con IA, 0 con plantilla; 809 tokens de entrada y 46 de salida en promedio |
+| Servidor, foto con búsqueda de Google | responde |
 
-## Supuestos por negocio
+Sin comprobar: el flujo completo del chat en la web con una sesión iniciada.
 
-Mezcla de planes: 70% Free, 18% Starter, 10% Pro, 2% Enterprise.
+Estado en producción: el redactor con IA del chat de la app (`assistantRedaction`) está **apagado**, así que el texto de la app se contesta con plantillas y no cuesta IA.
+
+## Costo de la IA
+
+| Concepto | USD |
+| --- | --- |
+| Respuesta del redactor en la app (medido) | 0.00036 |
+| Respuesta del chat web con herramientas (supuesto: 5,000 / 300 tokens) | 0.00225 |
+| Misma respuesta web con 3.8 Flash desde 2027 | 0.012 |
+| Foto: tokens | 0.002 aprox. |
+| Foto: búsqueda de Google, pasadas 5,000 al mes | 0.014 |
+
+Una "consulta" del plan abre una conversación de 24 h con hasta **40 respuestas**. Su costo en MXN: app 6 respuestas 0.04; web 6 respuestas 0.27; app 40 respuestas 0.28; web 40 respuestas 1.78.
+
+## Por plan: un negocio que gasta todo su cupo (MXN al mes)
+
+| Plan | Precio | Consultas | Infraestructura | Stripe | IA app (6 resp.) | IA web (6 resp.) | IA web peor caso (40) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Free | 0 | 10 | 1.0 | 0 | 0.4 | 2.7 | 17.8 |
+| Starter | 149 | 100 | 4.1 | 10.4 | 4.2 | 26.7 | 178 |
+| Pro | 349 | 500 | 16.7 | 20.4 | 21 | 134 | 891 |
+| Enterprise | 899 | 2,000 | 69.6 | 47.8 | 85 | 534 | 3,562 |
+
+## Lo que queda por negocio (MXN al mes)
+
+| Plan | Con chat de app | Con chat web | Web, peor caso | Costo por usuario incluido (web) |
+| --- | --- | --- | --- | --- |
+| Free | -1 | -4 | -19 | 3.7 |
+| Starter | +130 | +108 | **-44** | 13.7 |
+| Pro | +291 | +178 | **-579** | 17.1 |
+| Enterprise | +697 | +247 | **-2,781** | 26.1 |
+
+El complemento de 200 consultas ($49) cuesta MXN 8.5 en la app y 53 en la web: **en la web se vende a pérdida**.
+
+## Costo total según cantidad de negocios de un mismo plan (MXN al mes, chat web)
+
+| Negocios | Free | Starter (ingreso / costo) | Pro | Enterprise |
+| --- | --- | --- | --- | --- |
+| 10 | 37 | 1,490 / 412 | 3,490 / 1,708 | 8,990 / 6,518 |
+| 100 | 370 | 14,900 / 4,120 | 34,900 / 17,080 | 89,900 / 65,180 |
+| 1,000 | 3,700 | 149,000 / 41,200 | 349,000 / 170,800 | 899,000 / 651,800 |
+
+## Mezcla 70% Free, 18% Starter, 10% Pro, 2% Enterprise, usando la mitad del cupo
+
+| Negocios | Ingreso | Costo con chat de app | Costo con chat web |
+| --- | --- | --- | --- |
+| 10 | 797 | 118 | 247 |
+| 100 | 7,970 | 1,180 | 2,470 |
+| 1,000 | 79,700 | 11,800 | 24,700 |
+| 10,000 | 797,000 | 118,000 | 247,000 |
+
+Con pocos negocios el costo real es menor, porque las cuotas gratuitas de Firebase cubren casi toda la infraestructura (estas tablas no las descuentan).
+
+## reCAPTCHA (App Check)
+
+La web pide un token de un solo uso por cada llamada de IA, y cada token es una evaluación de reCAPTCHA. Según fuentes de terceros: 10,000 gratis al mes, USD 8 de 10,001 a 100,000 y USD 1 por cada 1,000 después. No está en las tablas. Sin tokens de un solo uso (`useLimitedUseAppCheckTokens`) se pide uno por hora de sesión. La protección contra reutilización todavía no está activada en la consola, así que hoy ese gasto no aporta protección extra.
+
+## Supuestos de infraestructura por negocio
 
 | | Free | Starter | Pro | Enterprise |
 | --- | --- | --- | --- | --- |
@@ -29,46 +80,14 @@ Mezcla de planes: 70% Free, 18% Starter, 10% Pro, 2% Enterprise.
 | Almacenamiento (GB) | 0.05 | 0.3 | 2 | 10 |
 | Tráfico web (GiB al mes) | 0.1 | 0.3 | 0.6 | 1.5 |
 
-Escrituras = 12% de las lecturas. Consulta de IA = 5,000 tokens de entrada y 300 de salida. Uso normal de IA = 50% del cupo. Costo fijo (builds, imágenes de contenedor, secretos) = USD 2 al mes.
+Escrituras = 12% de las lecturas. No incluye ISR, IVA, dominio, correo, soporte, sueldos ni publicidad.
 
-## Costo mensual (USD), uso normal con 2.5 Flash-Lite
+## Precios usados
 
-"Negocios" son cuentas registradas, no personas.
+Gemini 3.5 Flash-Lite USD 0.30 / 2.50 por millón; 3.8 Flash 0.75 / 3.75 hasta el 31-dic-2026 y 1.50 / 7.50 después. Firestore `nam5` 0.06 por 100 mil lecturas, 0.18 por 100 mil escrituras, 0.18 por GiB-mes. Cloud Run 0.000024 por vCPU-s. App Hosting 0.15 a 0.20 por GiB. Storage 0.026 por GB-mes y 0.12 por GB descargado. Stripe México 3.6% + MXN 3 más 0.7% de Billing, sin IVA.
 
-| Negocios | IA | Firestore | Run | Tráfico | Storage | Total USD | Total MXN | Uso intenso* MXN |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | 0.36 | 0 | 0 | 0 | 0 | 2.4 | 47 | 54 |
-| 100 | 3.6 | 1.1 | 0 | 2.1 | 1.1 | 10 | 195 | 633 |
-| 1,000 | 36 | 26 | 30 | 37 | 118 | 249 | 4,922 | 9,707 |
-| 10,000 | 357 | 281 | 357 | 383 | 1,289 | 2,668 | 52,800 | 100,656 |
+## Riesgos
 
-*Uso intenso: tres veces el tráfico y 100% del cupo de IA. El total incluye el costo fijo.
-
-## Ingresos contra costos (MXN al mes)
-
-| Negocios | Ingreso sin IVA | Comisiones Stripe | Infraestructura | Queda |
-| --- | --- | --- | --- | --- |
-| 10 | 797 | 49 | 47 | 702 |
-| 100 | 7,970 | 488 | 195 | 7,287 |
-| 1,000 | 79,700 | 4,875 | 4,922 | 69,903 |
-| 10,000 | 797,000 | 48,754 | 52,800 | 695,446 |
-
-Supone cobro mensual (el anual baja el ingreso cerca de 20%). No incluye ISR, dominio, correo, soporte, sueldos ni publicidad.
-
-## IA según el modelo (USD al mes, 100% del cupo)
-
-| Negocios | 2.5 Flash-Lite | 3.5 Flash-Lite | 3.8 Flash (2027) |
-| --- | --- | --- | --- |
-| 100 | 7 | 26 | 138 |
-| 1,000 | 71 | 259 | 1,380 |
-| 10,000 | 713 | 2,588 | 13,800 |
-
-Cupo completo de un negocio con 2.5 Flash-Lite: Free MXN 0.12, Starter 1.23, Pro 6.13, Enterprise 24.54.
-
-Fotos: pasadas 5,000 búsquedas al mes, cada 1,000 adicionales cuestan USD 14. Con 10,000 negocios y 10% de consultas con foto serían unos USD 735 extra al mes (no está en las tablas).
-
-## Riesgos que pueden disparar la cuenta
-
-1. AI Logic permite 100 solicitudes por minuto por usuario de forma predeterminada. Una sola cuenta abusiva podría gastar unos USD 2,700 al mes. Con 10 por minuto, unos USD 270.
-2. El cupo por plan se revisa en el navegador antes de llamar a Gemini y se descuenta en el servidor. Un cliente modificado puede saltarse la revisión; lo frenan App Check, el límite por usuario y el tope de gasto.
-3. El chat móvil carga hasta 200 productos por mensaje cuando la caché (60 s) está fría.
+1. AI Logic permite 100 solicitudes por minuto por usuario por defecto. Conviene bajarlo a 10 en la consola y poner alerta de presupuesto.
+2. El cupo se revisa en el navegador antes de llamar a Gemini; un cliente modificado puede saltarlo.
+3. El chat público de la tienda en la web exige permisos que un visitante sin sesión no tiene (visto en las reglas, no probado).
