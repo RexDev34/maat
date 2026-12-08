@@ -71,7 +71,7 @@ export const en = {
     staff: "Staff",
     settings: "Settings",
     workspace: "Workspace",
-    createNewWorkspace: "Create new workspace",
+    createNewWorkspace: "Create new branch",
     upgradePlan: "Upgrade Plan",
     logout: "Log out",
     welcomeBack: "Welcome back",

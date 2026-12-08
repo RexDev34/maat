@@ -71,7 +71,7 @@ export const es = {
     staff: "Personal",
     settings: "Configuración",
     workspace: "Espacio de trabajo",
-    createNewWorkspace: "Crear nuevo espacio",
+    createNewWorkspace: "Crear nueva sucursal",
     upgradePlan: "Mejorar Plan",
     logout: "Cerrar sesión",
     welcomeBack: "Bienvenido de nuevo",
