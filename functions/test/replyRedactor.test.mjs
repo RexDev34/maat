@@ -404,3 +404,38 @@ test("golden: fixtures bien formados y la plantilla pasa sus propios controles",
     assert.ok(check.ok || check.reason === "too_long", `${c.id}: ${JSON.stringify(check)}`);
   }
 });
+
+// ---------------------------------------------------------------- final-review M1 / M6
+test("validar: número del cliente que el asistente repitió antes no se vuelve dato del negocio", () => {
+  const input = makeInput({
+    customerMessage: "entonces?",
+    recentTurns: [
+      { role: "customer", text: "busco una funda de 900", at: 1 },
+      { role: "assistant", text: "Por ahora no tenemos funda de 900.", at: 2 },
+    ],
+  });
+  assert.deepEqual(validateRedaction("La funda queda en $900.", input), { ok: false, reason: "unknown_number" });
+  // Un precio que solo dio el asistente (el cliente no lo escribió) sigue siendo dato.
+  const own = makeInput({
+    customerMessage: "y la funda?",
+    recentTurns: [{ role: "assistant", text: "La funda queda en $1,100.", at: 1 }],
+  });
+  assert.equal(validateRedaction("Como te comenté, la funda queda en $1,100.", own).ok, true);
+});
+
+test("validar: a, x, solo, solamente y hasta antes del número del cliente son contexto de precio", () => {
+  const cases = [
+    ["me la dejas a 2000?", "Va, te la dejo a 2000 y es tuya."],
+    ["me la dejas a 900?", "Va, te la dejo a 900."],
+    ["x 2000 te la compro", "Te la dejo x 2000 y es tuya."],
+    ["traigo solo 2000", "Con solo 2000 te la llevas."],
+    ["traigo solamente 2000", "Con solamente 2000 te la llevas."],
+    ["te doy hasta 2000", "Acepto hasta 2000 y es tuya."],
+  ];
+  for (const [customerMessage, text] of cases) {
+    assert.deepEqual(validateRedaction(text, makeInput({ customerMessage })), { ok: false, reason: "unknown_number" }, text);
+  }
+  // "talla 28" sigue igual que antes (el 28 del cliente no pasa), y un modelo sigue pasando.
+  assert.equal(validateRedaction("La talla 28 no la tenemos.", makeInput({ customerMessage: "busco talla 28" })).ok, false);
+  assert.equal(validateRedaction("Para el modelo 2019 sí te queda.", makeInput({ customerMessage: "es para un modelo 2019" })).ok, true);
+});

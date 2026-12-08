@@ -205,10 +205,10 @@ const MODEL_WORD_BEFORE =
  * A number the customer wrote is echoed back only when it can't be a price:
  * a year (19xx/20xx), a day next to a month ("15 de marzo"), or a model code
  * ("S26", "A54", "128GB", "iPhone 13", "modelo 2019"), and never right after a
- * price word ("en 2000", "por 2000").
+ * price word ("en 2000", "por 2000", "a 2000", "x 2000", "solo/hasta 2000").
  */
 const PRICE_WORD_BEFORE =
-  /\b(en|por|dejo|dejas|doy|das|queda|quedaria|cuesta|cuestan|sale|salen|son|pago|cobro|cobra|vale|precio|total)\s+$/i;
+  /\b(en|por|a|x|solo|solamente|hasta|dejo|dejas|doy|das|queda|quedaria|cuesta|cuestan|sale|salen|son|pago|cobro|cobra|vale|precio|total)\s+$/i;
 
 function looksNonPrice(n: NumberMention): boolean {
   if (PRICE_WORD_BEFORE.test(n.before)) return false;
@@ -310,25 +310,15 @@ function withoutText(text: string, needle: string | undefined): string {
 }
 
 /**
- * `data`: numbers the business stands behind (facts, template, assistant/staff
- * turns, business name/city). `customer`: numbers the customer wrote, accepted
- * only outside money context so a haggled or injected price never passes.
+ * `data`: numbers the business stands behind (facts, template, staff turns,
+ * assistant turns minus numbers the customer wrote, business name/city).
+ * `customer`: numbers the customer wrote, accepted only outside money context
+ * so a haggled or injected price never passes.
  * The engine echoes the customer's words as `requestedSubject` (also inside the
  * "no contamos con ..." template), so that text is excluded from `data`.
  */
 function allowedNumbers(input: RedactionInput): { data: Set<string>; customer: Set<string> } {
   const { requestedSubject, ...factsData } = input.facts;
-  const data = new Set<string>();
-  for (const source of [
-    JSON.stringify(factsData),
-    withoutText(input.templateText, requestedSubject),
-    ...input.recentTurns.filter((t) => t.role !== "customer").map((t) => t.text),
-    input.businessName,
-    input.assistantName,
-    input.city || "",
-  ]) {
-    addNumbers(data, source);
-  }
   const customer = new Set<string>();
   for (const source of [
     input.customerMessage,
@@ -337,6 +327,22 @@ function allowedNumbers(input: RedactionInput): { data: Set<string>; customer: S
   ]) {
     addNumbers(customer, source);
   }
+  const data = new Set<string>();
+  for (const source of [
+    JSON.stringify(factsData),
+    withoutText(input.templateText, requestedSubject),
+    ...input.recentTurns.filter((t) => t.role === "staff").map((t) => t.text),
+    input.businessName,
+    input.assistantName,
+    input.city || "",
+  ]) {
+    addNumbers(data, source);
+  }
+  // Earlier assistant turns may echo the customer's words ("no tenemos funda de 900"): a number
+  // the customer also wrote never becomes business data through them.
+  const assistantNumbers = new Set<string>();
+  for (const t of input.recentTurns) if (t.role === "assistant") addNumbers(assistantNumbers, t.text);
+  for (const value of assistantNumbers) if (!customer.has(value)) data.add(value);
   return { data, customer };
 }
 
