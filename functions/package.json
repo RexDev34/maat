@@ -7,7 +7,7 @@
     "shell": "pnpm run build && firebase functions:shell",
     "start": "pnpm run shell",
     "deploy": "firebase deploy --only functions",
-    "deploy:ai": "firebase deploy --only functions:createConversation,functions:sendCustomerMessage,functions:commitAIReply,functions:sendAdminMessage,functions:setControlMode,functions:assignConversation,functions:resolveConversation,functions:updateAIConfig,functions:manageAIKnowledge,functions:searchProducts,functions:getProductDetails,functions:checkStock,functions:getProductPrice,functions:checkCompatibility,functions:searchServices,functions:checkServiceAvailability,functions:getBusinessInfo,functions:summarizeConversation,functions:suggestResponse,functions:analyzeCustomerRequest,functions:registerDeviceToken,functions:checkPdfRetention",
+    "deploy:ai": "firebase deploy --only functions:createConversation,functions:sendCustomerMessage,functions:commitAIReply,functions:sendAdminMessage,functions:setControlMode,functions:assignConversation,functions:resolveConversation,functions:updateAIConfig,functions:manageAIKnowledge,functions:executeBusinessTool,functions:adminCopilotAction,functions:chat,functions:onProductWritten,functions:onServiceWritten",
     "logs": "firebase functions:log"
   },
   "engines": {
