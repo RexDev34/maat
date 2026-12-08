@@ -399,6 +399,7 @@ export async function getCopilotMessages(
       );
       const q = query(coll, orderBy("createdAt", "desc"), limit(maxMessages));
       const snapshot = await getDocs(q);
+      const copilotOrder: Record<string, number> = { ADMIN: 0, COPILOT: 1 };
       return snapshot.docs
         .map((d) => {
           const data = d.data();
@@ -412,15 +413,21 @@ export async function getCopilotMessages(
             content: data.content || "",
             suggestedCustomerReply: data.suggestedCustomerReply || null,
             metadata: {
-            ...(data.metadata || {}),
-            ...(Array.isArray(data.attachments) && data.attachments.length > 0
-              ? { attachments: data.attachments }
-              : {}),
-          },
+              ...(data.metadata || {}),
+              ...(Array.isArray(data.attachments) && data.attachments.length > 0
+                ? { attachments: data.attachments }
+                : {}),
+            },
             createdAt: normalizeTimestamp(data.createdAt),
           } as AdminCopilotMessage;
         })
-        .reverse();
+        .sort((a, b) => {
+          const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+          if (diff !== 0) return diff;
+          const rankDiff = (copilotOrder[a.senderType] ?? 9) - (copilotOrder[b.senderType] ?? 9);
+          if (rankDiff !== 0) return rankDiff;
+          return a.id.localeCompare(b.id);
+        });
     },
     COPILOT_MESSAGES_TTL_MS
   );
@@ -468,26 +475,35 @@ export function subscribeToCopilotMessages(
   return onSnapshot(
     q,
     (snapshot) => {
-      const list: AdminCopilotMessage[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          sessionId,
-          businessId,
-          senderId: data.senderId || "",
-          senderType: data.senderType || "COPILOT",
-          actionType: data.actionType || "custom_prompt",
-          content: data.content || "",
-          suggestedCustomerReply: data.suggestedCustomerReply || null,
-          metadata: {
-            ...(data.metadata || {}),
-            ...(Array.isArray(data.attachments) && data.attachments.length > 0
-              ? { attachments: data.attachments }
-              : {}),
-          },
-          createdAt: normalizeTimestamp(data.createdAt),
-        };
-      });
+      const copilotOrder: Record<string, number> = { ADMIN: 0, COPILOT: 1 };
+      const list: AdminCopilotMessage[] = snapshot.docs
+        .map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            sessionId,
+            businessId,
+            senderId: data.senderId || "",
+            senderType: data.senderType || "COPILOT",
+            actionType: data.actionType || "custom_prompt",
+            content: data.content || "",
+            suggestedCustomerReply: data.suggestedCustomerReply || null,
+            metadata: {
+              ...(data.metadata || {}),
+              ...(Array.isArray(data.attachments) && data.attachments.length > 0
+                ? { attachments: data.attachments }
+                : {}),
+            },
+            createdAt: normalizeTimestamp(data.createdAt),
+          };
+        })
+        .sort((a, b) => {
+          const diff = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+          if (diff !== 0) return diff;
+          const rankDiff = (copilotOrder[a.senderType] ?? 9) - (copilotOrder[b.senderType] ?? 9);
+          if (rankDiff !== 0) return rankDiff;
+          return a.id.localeCompare(b.id);
+        });
       onUpdate(list);
     },
     (err) => {

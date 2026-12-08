@@ -165,7 +165,7 @@ export async function persistCopilotExchange(params: {
         : {}),
       ...(typeof params.totalTokens === "number" ? { totalTokens: params.totalTokens } : {}),
     },
-    createdAt: now,
+    createdAt: new Date(now.getTime() + 1),
   };
 
   // Merge without rewriting createdAt if the session doc already exists (saves 1 read)
