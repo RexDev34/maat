@@ -10,6 +10,7 @@ import { getStorage, connectStorageEmulator } from "firebase/storage";
 import { getFunctions, connectFunctionsEmulator } from "firebase/functions";
 import {
   initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
   ReCaptchaV3Provider,
   AppCheck,
 } from "firebase/app-check";
@@ -72,16 +73,40 @@ if (
 }
 
 let appCheckInstance: AppCheck | null = null;
+
+/**
+ * App Check is ENFORCED for Firebase AI Logic in production, so every Gemini
+ * call from the browser needs an App Check token. Runs once in the browser,
+ * at module load (before any getAI call, since ai-logic imports this file).
+ * No-op on the server, with emulators, or while no site key is configured.
+ *
+ * NEXT_PUBLIC_FIREBASE_APP_CHECK_KEY       reCAPTCHA site key (public)
+ * NEXT_PUBLIC_FIREBASE_APP_CHECK_PROVIDER  "enterprise" (default) | "v3"
+ * NEXT_PUBLIC_FIREBASE_APP_CHECK_DEBUG_TOKEN  development only (.env.local)
+ */
 export function initAppCheck(): AppCheck | null {
   if (typeof window === "undefined") return null;
   if (appCheckInstance) return appCheckInstance;
+  if (emulatorsConnected) return null;
 
   const siteKey = process.env.NEXT_PUBLIC_FIREBASE_APP_CHECK_KEY;
   if (!siteKey) return null;
 
+  const debugToken = process.env.NEXT_PUBLIC_FIREBASE_APP_CHECK_DEBUG_TOKEN;
+  if (process.env.NODE_ENV === "development" && debugToken) {
+    (
+      self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: string }
+    ).FIREBASE_APPCHECK_DEBUG_TOKEN = debugToken;
+  }
+
+  const provider =
+    process.env.NEXT_PUBLIC_FIREBASE_APP_CHECK_PROVIDER === "v3"
+      ? new ReCaptchaV3Provider(siteKey)
+      : new ReCaptchaEnterpriseProvider(siteKey);
+
   try {
     appCheckInstance = initializeAppCheck(app, {
-      provider: new ReCaptchaV3Provider(siteKey),
+      provider,
       isTokenAutoRefreshEnabled: true,
     });
     return appCheckInstance;
@@ -90,6 +115,8 @@ export function initAppCheck(): AppCheck | null {
     return null;
   }
 }
+
+initAppCheck();
 
 export async function getFirebaseMessaging(): Promise<Messaging | null> {
   if (typeof window === "undefined") return null;
