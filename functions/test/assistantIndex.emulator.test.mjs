@@ -93,14 +93,51 @@ test("upsert y borrado de un item sin pisar a los demas", { skip }, async () => 
   assert.ok(!all.products.some((p) => p.id === "nuevoA"));
 });
 
-test("syncIndexEntry en negocio sin indice lo rellena completo", { skip }, async () => {
+test("trigger sin indice listo no crea chunks ni lee el catalogo", { skip }, async () => {
   idx.resetAssistantIndexCache();
   const bid = bizId();
   await seedProducts(bid, 3);
   await idx.syncIndexEntry(bid, "products", "p0000", idx.toIndexedProduct("p0000", { name: "Producto 0" }));
+  assert.equal((await db.collection(`assistantIndex/${bid}/chunks`).get()).size, 0);
   const all = await idx.readAssistantIndex(bid);
-  assert.equal(all.hasIndex, true);
-  assert.equal(all.products.length, 3);
+  assert.equal(all.hasIndex, false);
+});
+
+test("fallo de upsert marca ready=false y el helper vuelve al respaldo", { skip }, async () => {
+  cache.clearServerCache();
+  idx.resetAssistantIndexCache();
+  const bid = bizId();
+  await seedProducts(bid, 250);
+  await idx.seedBusinessIndex(bid);
+  assert.equal((await helpers.getCachedActiveProductDocs(bid)).length, 250);
+
+  // id vacio = ruta de campo invalida: la escritura falla
+  await assert.rejects(() =>
+    idx.syncIndexEntry(bid, "products", "", { id: "", name: "x", isActive: true })
+  );
+  assert.equal((await db.doc(`assistantIndex/${bid}`).get()).data().ready, false);
+
+  cache.clearServerCache();
+  const docs = await helpers.getCachedActiveProductDocs(bid);
+  assert.equal(docs.length, 200); // respaldo con tope
+});
+
+test("backfill con 4 chunks: producto 240 visible y un resto en chunk ajeno se ignora", { skip }, async () => {
+  cache.clearServerCache();
+  idx.resetAssistantIndexCache();
+  const bid = bizId();
+  await seedProducts(bid, 250);
+  const r = await idx.seedBusinessIndex(bid);
+  assert.equal(r.chunkCount, 4);
+  const home = idx.chunkOf("fantasma", 4);
+  const wrong = (home + 1) % 4;
+  await db.doc(`assistantIndex/${bid}/chunks/${wrong}`).update({
+    "products.fantasma": { id: "fantasma", name: "Fantasma", isActive: true },
+  });
+  const docs = await helpers.getCachedActiveProductDocs(bid);
+  assert.equal(docs.length, 250);
+  assert.ok(docs.find((d) => d.id === "p0239"));
+  assert.ok(!docs.find((d) => d.id === "fantasma"));
 });
 
 test("dry-run no escribe", { skip }, async () => {
