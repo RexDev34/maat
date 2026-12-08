@@ -335,6 +335,11 @@ export interface CustomerToolExecutor {
   (toolName: CustomerToolName, args: Record<string, any>): Promise<Record<string, any>>;
 }
 
+/** Modelo permitido para el chat con clientes (espejo de clampCustomerModel en functions). */
+function clampCustomerModel(requested: unknown): SupportedGeminiModel {
+  return requested === "gemini-2.5-flash-lite" ? "gemini-2.5-flash-lite" : "gemini-2.5-flash";
+}
+
 export interface CustomerAITurnResult {
   replyText: string;
   model: SupportedGeminiModel;
@@ -483,7 +488,7 @@ export async function runCustomerAITurnWithFirebaseAI(params: {
     const generativeModel = getGenerativeModel(
       ai,
       {
-        model: config.model,
+        model: clampCustomerModel(config.model),
         systemInstruction,
         tools: toolsConfig,
         generationConfig: {

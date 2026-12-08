@@ -11,20 +11,21 @@ import {
 import {
   ALL_CUSTOMER_TOOLS,
   CALLABLE_OPTIONS,
-  SUPPORTED_MODELS,
+  clampCustomerModel,
 } from "../shared/constants";
-import { db, paths } from "../shared/firestore";
+import { db, paths, FieldValue } from "../shared/firestore";
 import { recordAIUsageMetrics } from "../shared/usage";
 import { verifyConversationAccess } from "../security/ownership";
 import { enforceRateLimit } from "../security/rateLimits";
-import { enforceAIEntitlementQuota } from "../security/entitlements";
-import { adjustUsage } from "../plans/usage";
+import { resolveBusinessPlanAndLimits } from "../security/entitlements";
+import { limitReachedMessage } from "../shared/plans";
+import { claimAIWindow, releaseOpenedWindow } from "./aiWindow";
 import {
   requireNonEmptyString,
   validateMessageContent,
   validateRequestId,
 } from "../security/validation";
-import { invalidArgumentError, notFoundError } from "../shared/errors";
+import { invalidArgumentError, notFoundError, resourceExhaustedError } from "../shared/errors";
 import { dispatchChatNotification } from "../notifications/fcm";
 import { writeAuditEvent } from "../security/authorization";
 
@@ -45,7 +46,7 @@ export const commitAIReply = onCall(
       invalidArgumentError("expectedControlVersion debe ser un entero positivo.");
     }
 
-    const model = SUPPORTED_MODELS.includes(data.model) ? data.model : "gemini-2.5-flash";
+    const model = clampCustomerModel(data.model);
     const toolsUsed: CustomerToolName[] = Array.isArray(data.toolsUsed)
       ? data.toolsUsed.filter((t): t is CustomerToolName => ALL_CUSTOMER_TOOLS.includes(t))
       : [];
@@ -56,9 +57,24 @@ export const commitAIReply = onCall(
       actorUid: access.actorUid,
       bucket: "ai_commit",
     });
-    await enforceAIEntitlementQuota(businessId, "AI_REPLY");
 
+    // Cobro por conversacion: una consulta de IA abre una ventana de 24 h (hasta 40 respuestas).
     const convRef = paths.conversation(businessId, conversationId);
+    const windowNow = Date.now();
+    const claim = await claimAIWindow({
+      businessId,
+      convRef,
+      convSnap: await convRef.get(),
+      nowMs: windowNow,
+    });
+    if (!claim.granted) {
+      const { plan, limits } = await resolveBusinessPlanAndLimits(businessId);
+      resourceExhaustedError(limitReachedMessage("aiQueriesPerMonth", plan, limits.monthlyAiReplies), {
+        code: "PLAN_LIMIT_REACHED",
+        limitKey: "aiQueriesPerMonth",
+        limit: limits.monthlyAiReplies,
+      });
+    }
     const msgId = `msg_ai_${requestId}`;
     const msgRef = paths.messages(businessId, conversationId).doc(msgId);
     const aiConfigRef = paths.aiConfig(businessId);
@@ -242,6 +258,8 @@ export const commitAIReply = onCall(
         unreadByCustomer: (conv.unreadByCustomer || 0) + 1,
         pendingSuggestion: null,
         updatedAt: now,
+        // Suma con increment: nunca reescribe `aiWindow` completo desde un snapshot viejo.
+        "aiWindow.replies": FieldValue.increment(1),
       };
 
       if (shouldEscalate) {
@@ -353,9 +371,10 @@ export const commitAIReply = onCall(
       ]);
     }
 
-    // La consulta se reservo antes de la transaccion; si no se guardo nada nuevo, se devuelve.
-    if (!committedNew) {
-      await adjustUsage(businessId, "aiQueries", -1).catch(() => undefined);
+    // La ventana se abrio antes de la transaccion; si no se guardo nada nuevo, se libera (y reembolsa)
+    // solo cuando esta llamada la abrio y nadie sumo respuestas.
+    if (!committedNew && claim.opened) {
+      await releaseOpenedWindow(businessId, convRef, windowNow).catch(() => undefined);
     }
 
     return txResult;
