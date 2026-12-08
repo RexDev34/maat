@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  AI_WINDOW_MS,
+  AI_WINDOW_MAX_REPLIES,
+  decideAIWindow,
+  bumpWindowReplies,
+} from "../lib/chat/aiWindow.js";
+
+const NOW = Date.UTC(2026, 11, 7, 18, 0, 0);
+const HOUR = 60 * 60 * 1000;
+
+test("constantes de la ventana", () => {
+  assert.equal(AI_WINDOW_MS, 24 * 60 * 60 * 1000);
+  assert.equal(AI_WINDOW_MAX_REPLIES, 40);
+});
+
+test("sin estado → open", () => {
+  assert.equal(decideAIWindow(undefined, NOW), "open");
+  assert.equal(decideAIWindow(null, NOW), "open");
+});
+
+test("estado de hace 23 h → use", () => {
+  assert.equal(decideAIWindow({ startedAt: NOW - 23 * HOUR, replies: 5 }, NOW), "use");
+});
+
+test("estado de hace 25 h → open", () => {
+  assert.equal(decideAIWindow({ startedAt: NOW - 25 * HOUR, replies: 5 }, NOW), "open");
+});
+
+test("exactamente 24 h → open", () => {
+  assert.equal(decideAIWindow({ startedAt: NOW - AI_WINDOW_MS, replies: 0 }, NOW), "open");
+});
+
+test("40 respuestas dentro de la ventana → capped", () => {
+  assert.equal(decideAIWindow({ startedAt: NOW - HOUR, replies: 40 }, NOW), "capped");
+});
+
+test("39 respuestas dentro de la ventana → use", () => {
+  assert.equal(decideAIWindow({ startedAt: NOW - HOUR, replies: 39 }, NOW), "use");
+});
+
+test("ventana topada pero vencida → open", () => {
+  assert.equal(decideAIWindow({ startedAt: NOW - 25 * HOUR, replies: 40 }, NOW), "open");
+});
+
+test("estado corrupto → open", () => {
+  assert.equal(decideAIWindow("ventana", NOW), "open");
+  assert.equal(decideAIWindow({ startedAt: "ayer", replies: 2 }, NOW), "open");
+  assert.equal(decideAIWindow({ startedAt: NOW - HOUR, replies: -1 }, NOW), "open");
+  assert.equal(decideAIWindow({ startedAt: NOW - HOUR, replies: Number.NaN }, NOW), "open");
+  assert.equal(decideAIWindow({ startedAt: Number.POSITIVE_INFINITY, replies: 1 }, NOW), "open");
+  assert.equal(decideAIWindow({ replies: 1 }, NOW), "open");
+  assert.equal(decideAIWindow([], NOW), "open");
+});
+
+test("bumpWindowReplies suma 1 y conserva startedAt", () => {
+  const started = NOW - 2 * HOUR;
+  assert.deepEqual(bumpWindowReplies({ startedAt: started, replies: 7 }), { startedAt: started, replies: 8 });
+});
+
+test("bumpWindowReplies no muta el estado de entrada", () => {
+  const state = { startedAt: NOW, replies: 0 };
+  bumpWindowReplies(state);
+  assert.deepEqual(state, { startedAt: NOW, replies: 0 });
+});
