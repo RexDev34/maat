@@ -74,6 +74,10 @@ export interface VerifiedIdTokenPayload {
   role?: string;
 }
 
+// Fallos de las credenciales del servidor, no del token de quien llama. `auth/internal-error` es lo que
+// responde Google cuando el ADC local (gcloud) no indica proyecto de cuota.
+const SERVER_CREDENTIAL_CODES = new Set(['auth/internal-error', 'auth/insufficient-permission', 'app/invalid-credential']);
+
 /**
  * Verifies a Firebase ID token using Admin Auth first, falling back to
  * Firebase Identity Toolkit lookup when local ADC credentials are unavailable.
@@ -95,12 +99,11 @@ export async function verifyFirebaseIdToken(
       };
     } catch (err: any) {
       const msg = String(err?.message || '');
-      const isCredentialIssue =
-        msg.includes('Could not load the default credentials') ||
-        msg.includes('credential');
+      const isCredentialIssue = SERVER_CREDENTIAL_CODES.has(err?.code) || msg.includes('credential');
       if (!isCredentialIssue) {
         return null;
       }
+      console.warn('[auth] el servidor no pudo verificar el token con el Admin SDK', err?.code);
     }
   }
 
