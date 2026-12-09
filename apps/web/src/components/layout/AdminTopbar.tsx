@@ -151,7 +151,7 @@ export function AdminTopbar({
 
           {/* Time-of-day Greeting only (hidden on mobile < sm) */}
           <div className="hidden sm:flex items-center min-w-0">
-            <h2 className="text-sm sm:text-base font-heading font-semibold text-foreground truncate tracking-tight">
+            <h2 className="text-lg sm:text-xl font-heading font-semibold text-foreground truncate tracking-tight">
               {firstName ? `${greetingText}, ${firstName}` : greetingText}
             </h2>
           </div>

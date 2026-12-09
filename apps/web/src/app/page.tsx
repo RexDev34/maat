@@ -542,7 +542,7 @@ export default function LandingPage() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true }}
                 transition={{ delay: 0.2, duration: 0.6 }}
-                className="glass-panel neon-border rounded-2xl lg:rounded-3xl p-6 lg:p-7 relative flex flex-col justify-between h-full min-h-[500px] lg:min-h-[540px] xl:-translate-y-3 transition-all duration-300 group hover:-translate-y-4 hover:shadow-[0_10px_40px_-10px_rgba(34,197,94,0.2)]"
+                className="glass-panel neon-border rounded-2xl lg:rounded-3xl p-6 lg:p-7 relative flex flex-col justify-between h-full min-h-[500px] lg:min-h-[540px] transition-all duration-300 group hover:-translate-y-1 hover:shadow-[0_10px_40px_-10px_rgba(34,197,94,0.2)]"
               >
                 <div className="absolute -top-3 lg:-top-4 left-1/2 -translate-x-1/2 neon-border bg-background text-primary px-3 py-1 rounded-full text-[10px] lg:text-xs font-bold uppercase tracking-widest z-10 whitespace-nowrap">{t('landing.recommended')}</div>
                 <div>
@@ -643,7 +643,7 @@ export default function LandingPage() {
                       alt="MAAT Logo" 
                       width={180}
                       height={120}
-                      className="w-[90px] sm:w-[100px] md:w-[112px] lg:w-[124px] h-auto max-w-full object-contain transition-transform group-hover:scale-105" 
+                      className="w-[clamp(76px,calc(58px+4.5vw),128px)] h-auto max-h-[46px] object-contain object-left transition-transform group-hover:scale-105" 
                     />
                   </a>
 
