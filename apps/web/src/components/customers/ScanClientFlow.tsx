@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useImperativeHandle, useState, type Ref } from 'react';
 import { QrScannerModal, type ScannedCode } from '@/components/qr/QrScannerModal';
 import { clientQrApi, qrErrorMessage } from '@/lib/client-qr';
 import type { PreviewClientByQrResponse } from '@maat/client-qr';
@@ -11,12 +11,18 @@ interface ScanClientFlowProps {
   onAdded: (customerId: string) => void | Promise<void>;
   /** El plan no permite mas clientes: la pagina muestra su aviso de limite. */
   onLimitReached: () => void;
+  /** Permite abrir el escáner desde otro lugar (por ejemplo el ícono QR del modal "Nuevo cliente"). */
+  scanRef?: Ref<ScanClientHandle>;
+}
+
+export interface ScanClientHandle {
+  open: (mode?: 'camera' | 'manual') => void;
 }
 
 type Step = 'idle' | 'scan' | 'loading' | 'confirm' | 'adding' | 'error';
 
 /** "Escanear QR" / "Escribir código" para agregar un cliente con cuenta MAAT. No reemplaza el alta manual. */
-export default function ScanClientFlow({ businessId, onAdded, onLimitReached }: ScanClientFlowProps) {
+export default function ScanClientFlow({ businessId, onAdded, onLimitReached, scanRef }: ScanClientFlowProps) {
   const [step, setStep] = useState<Step>('idle');
   const [mode, setMode] = useState<'camera' | 'manual'>('camera');
   const [code, setCode] = useState<ScannedCode | null>(null);
@@ -29,6 +35,7 @@ export default function ScanClientFlow({ businessId, onAdded, onLimitReached }: 
     setStep('scan');
   };
   const close = () => setStep('idle');
+  useImperativeHandle(scanRef, () => ({ open: (m = 'camera') => open(m) }));
 
   const handleCode = async (scanned: ScannedCode) => {
     setCode(scanned);

@@ -1,7 +1,7 @@
 "use client";
 
 import { OverLimitBadge, overLimitReason } from '@/components/plan/OverLimitBadge';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { getCustomers, Customer, addCustomer, updateCustomer, deleteCustomer } from '@/lib/customers';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -11,7 +11,7 @@ import LimitReachedModal from '@/components/subscription/LimitReachedModal';
 import { PhoneInput } from '@/components/ui/PhoneInput';
 import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
 import { useTranslation } from '@/context/LanguageContext';
-import ScanClientFlow from '@/components/customers/ScanClientFlow';
+import ScanClientFlow, { type ScanClientHandle } from '@/components/customers/ScanClientFlow';
 import { CLIENT_QR_ENABLED } from '@/lib/flags';
 import { invalidateCache } from '@/lib/cache';
 import { useAlertModal } from '@/context/AlertModalContext';
@@ -26,6 +26,7 @@ export default function CustomersPage() {
   
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const scanRef = useRef<ScanClientHandle>(null);
   const [editingCustomer, setEditingCustomer] = useState<Customer | undefined>(undefined);
   const [viewingCustomer, setViewingCustomer] = useState<Customer | undefined>(undefined);
 
@@ -153,6 +154,7 @@ export default function CustomersPage() {
             businessId={user.currentBusinessId}
             onAdded={handleQrAdded}
             onLimitReached={() => setIsLimitReached(true)}
+            scanRef={scanRef}
           />
         )}
         <button 
@@ -282,11 +284,29 @@ export default function CustomersPage() {
                 <h2 className="text-xl font-semibold text-foreground truncate min-w-0 pr-4">
                   {editingCustomer ? t('customers.modalEditTitle') : t('customers.modalAddTitle')}
                 </h2>
-                <button onClick={() => setIsModalOpen(false)} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all shrink-0 cursor-pointer">
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  {CLIENT_QR_ENABLED && !editingCustomer && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsModalOpen(false);
+                        scanRef.current?.open('camera');
+                      }}
+                      aria-label="Escanear QR del cliente"
+                      title="Escanear QR del cliente"
+                      className="p-2 text-primary hover:bg-primary/10 rounded-full transition-all cursor-pointer"
+                    >
+                      <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 8V6a2 2 0 012-2h2M4 16v2a2 2 0 002 2h2m8-16h2a2 2 0 012 2v2m0 8v2a2 2 0 01-2 2h-2M8 12h8" />
+                      </svg>
+                    </button>
+                  )}
+                  <button onClick={() => setIsModalOpen(false)} className="p-2 text-text-secondary hover:text-foreground hover:bg-white/5 rounded-full transition-all cursor-pointer">
+                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
               </div>
 
               <ScrollIndicatorArea
