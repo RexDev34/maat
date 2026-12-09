@@ -24,6 +24,68 @@ interface ThermalTicketShellProps {
   children: React.ReactNode;
 }
 
+// Los logos de Storage no traen CORS; se sirven por un proxy same-origin para que
+// carguen en pantalla y también al exportar el ticket a PDF con html2canvas.
+function ticketLogoSrc(url: string): string {
+  if (/^(data:|blob:|\/)/.test(url)) return url;
+  return `/api/public/logo?url=${encodeURIComponent(url)}`;
+}
+
+// Convierte el logo a negro/gris mate sobre blanco, empujando todo trazo visible hacia negro: se lee mejor en papel térmico. Se hace en canvas (no con
+// filtros CSS) para que pantalla, impresión y PDF de html2canvas queden idénticos.
+async function buildThermalLogo(url: string): Promise<string> {
+  const img = new Image();
+  img.src = ticketLogoSrc(url);
+  await img.decode();
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  if (!w || !h) throw new Error('empty logo');
+  const scale = Math.min(1, 400 / Math.max(w, h));
+  const cw = Math.max(1, Math.round(w * scale));
+  const ch = Math.max(1, Math.round(h * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('no canvas');
+  ctx.drawImage(img, 0, 0, cw, ch);
+  const data = ctx.getImageData(0, 0, cw, ch);
+  const px = data.data;
+  const total = cw * ch;
+
+  // ¿El logo trae transparencia real? Entonces la "tinta" es todo lo que tenga alfa,
+  // sea del color que sea (incluidos textos claros pensados para fondo oscuro).
+  let transparent = 0;
+  for (let i = 3; i < px.length; i += 4) if (px[i] < 250) transparent++;
+  const hasAlpha = transparent / total > 0.03;
+
+  // Sin transparencia (JPEG con fondo): el fondo es lo más claro y la tinta lo demás.
+  const lum = new Float32Array(total);
+  let maxLum = 0;
+  for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+    const l = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+    lum[j] = l;
+    if (l > maxLum) maxLum = l;
+  }
+  const bg = Math.max(1, maxLum);
+
+  for (let i = 0, j = 0; i < px.length; i += 4, j++) {
+    const alpha = px[i + 3] / 255;
+    const ink = hasAlpha
+      ? alpha * (0.8 + 0.2 * (1 - lum[j] / 255))
+      : 1 - lum[j] / bg;
+    // Casi binario: bajo 0.12 de tinta es blanco, sobre 0.40 es negro mate sólido, y
+    // solo el tramo intermedio queda en gris (bordes suaves). Lo que no sea fondo se rellena.
+    const k = Math.min(1, Math.max(0, (ink - 0.12) / (0.4 - 0.12)));
+    const smooth = k * k * (3 - 2 * k);
+    const v = Math.round(255 - smooth * (255 - 17));
+    px[i] = px[i + 1] = px[i + 2] = v;
+    px[i + 3] = 255;
+  }
+  ctx.putImageData(data, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
 function ZigzagEdge({ position }: { position: 'top' | 'bottom' }) {
   const points =
     position === 'top'
@@ -86,6 +148,26 @@ export function ThermalTicketShell({
     };
   }, [qrValue]);
 
+  const [thermalLogo, setThermalLogo] = useState<string>('');
+  const logoUrl = settings?.logoUrl || '';
+
+  useEffect(() => {
+    let active = true;
+    setThermalLogo('');
+    if (!logoUrl) return;
+    buildThermalLogo(logoUrl)
+      .then((url) => {
+        if (active) setThermalLogo(url);
+      })
+      .catch((err) => {
+        console.warn('Could not process ticket logo:', err);
+        if (active) setThermalLogo(ticketLogoSrc(logoUrl));
+      });
+    return () => {
+      active = false;
+    };
+  }, [logoUrl]);
+
   const businessName = (settings?.name || fallbackBusinessName || 'MAAT').trim();
   const tagline = (settings?.receiptTagline || '').trim();
   const phone = (settings?.phone || settings?.whatsapp || '').trim();
@@ -131,12 +213,11 @@ export function ThermalTicketShell({
               marginBottom: '4px',
             }}
           >
-            {settings?.logoUrl ? (
+            {logoUrl && thermalLogo ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={settings.logoUrl}
+                src={thermalLogo}
                 alt={`Logo ${businessName}`}
-                crossOrigin="anonymous"
                 width={44}
                 height={44}
                 style={{
@@ -172,7 +253,7 @@ export function ThermalTicketShell({
               <div
                 style={{
                   fontWeight: 800,
-                  fontSize: isCompact ? '16px' : '19px',
+                  fontSize: isCompact ? '12px' : '14px',
                   letterSpacing: '0.02em',
                   lineHeight: 1.05,
                   color: '#111111',
