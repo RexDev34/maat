@@ -296,3 +296,34 @@ export async function reserveDailyImageQuota(params: {
     };
   });
 }
+
+/**
+ * Contador diario (hora de Mexico) por cliente y negocio. Devuelve false al llegar al tope, sin
+ * sumar. Impide que una sola cuenta llene el chat o gaste las consultas de IA del negocio.
+ */
+export async function reserveCustomerDailyAllowance(params: {
+  businessId: string;
+  actorUid: string;
+  bucket: "daily_message" | "daily_ai_window";
+  limit: number;
+}): Promise<boolean> {
+  const now = new Date();
+  const ref = db
+    .collection("rateLimits")
+    .doc(`${params.businessId}_${params.actorUid}_${params.bucket}_${getMexicoDateKey(now)}`);
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const count = snap.exists ? Math.max(0, Number(snap.data()?.count || 0)) : 0;
+    if (count >= params.limit) return false;
+    tx.set(ref, {
+      businessId: params.businessId,
+      actorUid: params.actorUid,
+      bucket: params.bucket,
+      count: count + 1,
+      updatedAt: now,
+      expiresAt: new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000),
+    });
+    return true;
+  });
+}

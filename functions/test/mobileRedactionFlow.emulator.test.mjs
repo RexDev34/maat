@@ -322,3 +322,68 @@ test("caida del redactor por control (numero inventado) registra los tokens sin 
   assert.equal(usage.completionTokens, 22);
   assert.equal(usage.totalAiReplies, undefined);
 });
+
+// ------------------------------------------------------------------ chat de la tienda web (con sesion)
+async function sendWeb(bid, convId, userId, extra = {}) {
+  return chatSendCustomerMessage.run({
+    data: { businessId: bid, conversationId: convId, text: HOURS_QUERY, name: "Victor", channel: "web", ...extra },
+    auth: { uid: userId, token: { name: "Victor" } },
+    rawRequest: { headers: {} },
+  });
+}
+
+const convOf = async (bid, convId) => (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).data();
+
+test("web con sesion: conversacion a nombre de la cuenta, canal web y respuesta automatica", { skip }, async () => {
+  const bid = uid("biz");
+  await seedBusiness(bid);
+  const convId = uid("conv");
+  const userId = uid("cliente");
+
+  const res = await sendWeb(bid, convId, userId);
+
+  assert.equal(res.reply.text, templateFor(HOURS_QUERY));
+  const conv = await convOf(bid, convId);
+  assert.equal(conv.customerId, userId);
+  assert.equal(conv.channel, "web");
+});
+
+test("web con asistente desactivado: sin respuesta automatica, queda pendiente para el equipo", { skip }, async () => {
+  const bid = uid("biz");
+  await seedBusiness(bid, { aiConfig: { businessId: bid, enabled: false } });
+  const convId = uid("conv");
+
+  const res = await sendWeb(bid, convId, uid("cliente"));
+
+  assert.equal(res.reply, null);
+  assert.equal((await aiMessages(bid, convId)).length, 0);
+  assert.equal((await convOf(bid, convId)).unreadByAdmin, 1);
+});
+
+test("limite diario de mensajes por cliente: el mensaje 41 se rechaza y no se guarda", { skip }, async () => {
+  const bid = uid("biz");
+  await seedBusiness(bid);
+  const convId = uid("conv");
+  const userId = uid("cliente");
+  await sendWeb(bid, convId, userId);
+  const counters = await db.collection("rateLimits").where("actorUid", "==", userId).where("bucket", "==", "daily_message").get();
+  assert.equal(counters.size, 1);
+  assert.equal(counters.docs[0].get("count"), 1);
+  await counters.docs[0].ref.update({ count: 40 });
+
+  await assert.rejects(sendWeb(bid, convId, userId, { messageId: "msg_extra" }), { code: "resource-exhausted" });
+  assert.equal((await db.doc(`businesses/${bid}/conversations/${convId}/messages/msg_extra`).get()).exists, false);
+});
+
+test("un cliente abre a lo mas 2 consultas de IA al dia; la tercera conversacion usa plantilla", { skip }, async () => {
+  const bid = uid("biz");
+  await seedBusiness(bid, { aiConfig: { businessId: bid, assistantRedaction: true, language: "es" } });
+  const userId = uid("cliente");
+  geminiReplies["gemini-3.5-flash-lite"] = () => geminiText(REDACTED);
+
+  const replies = [];
+  for (let i = 0; i < 3; i++) replies.push((await sendWeb(bid, uid("conv"), userId)).reply.text);
+
+  assert.deepEqual(replies, [REDACTED, REDACTED, templateFor(HOURS_QUERY)]);
+  assert.equal(await aiQueriesOf(bid), 2);
+});

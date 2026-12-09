@@ -326,6 +326,8 @@ export const es = {
     signInPrompt: "Necesitas una cuenta para enviar mensajes a {name}.",
     signInButton: "Iniciar sesión",
     createAccount: "Crear una cuenta",
+    sendError: "No se pudo enviar tu mensaje. Intenta de nuevo.",
+    talkToPerson: "Hablar con una persona",
   },
   reviewsModule: {
     title: "Reseñas y Reputación",

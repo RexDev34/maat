@@ -753,6 +753,28 @@ export async function executeAuthorizedBusinessTool(
   }
 }
 
+/**
+ * Chat de la tienda: el servidor guarda el mensaje y contesta (mismo motor que la app). Crea la
+ * conversacion con el primer mensaje, a nombre de la cuenta con sesion.
+ */
+export async function sendStoreChatMessage(params: {
+  businessId: string;
+  conversationId: string;
+  text: string;
+  name: string;
+}): Promise<void> {
+  const messageId = `msg_web_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  await callCloudFunction("chat-sendCustomerMessage", { ...params, messageId, channel: "web" });
+}
+
+export async function requestStoreChatHuman(params: {
+  businessId: string;
+  conversationId: string;
+  name: string;
+}): Promise<void> {
+  await callCloudFunction("chat-requestHuman", params);
+}
+
 export async function createCustomerConversation(params: {
   businessId: string;
   customerId: string;

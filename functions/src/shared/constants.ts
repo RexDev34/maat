@@ -45,6 +45,10 @@ export const CHAT_LIMITS = {
   MAX_AI_COMMITS_PER_WINDOW: 15,
   MAX_TOOL_CALLS_PER_WINDOW: 30,
   MAX_COPILOT_CALLS_PER_WINDOW: 20,
+  /** Por cliente y negocio, con respuesta automatica. */
+  MAX_CUSTOMER_MESSAGES_PER_DAY: 40,
+  /** Consultas de IA del negocio que un solo cliente puede abrir al dia. */
+  MAX_CUSTOMER_AI_WINDOWS_PER_DAY: 2,
   MAX_IMAGES_PER_MESSAGE: 2,
   MAX_IMAGES_PER_DAY: 10,
   MAX_COMPRESSED_IMAGE_BYTES: 450 * 1024,

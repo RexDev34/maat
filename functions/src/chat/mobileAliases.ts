@@ -13,6 +13,7 @@ import {
   invalidArgumentError,
   notFoundError,
   permissionDeniedError,
+  resourceExhaustedError,
 } from "../shared/errors";
 import { dispatchChatNotification } from "../notifications/fcm";
 import { verifyBusinessMember } from "../security/authorization";
@@ -20,6 +21,7 @@ import {
   DailyImageQuotaStatus,
   enforceRateLimit,
   getDailyImageQuotaStatus,
+  reserveCustomerDailyAllowance,
   reserveDailyImageQuota,
 } from "../security/rateLimits";
 import {
@@ -56,6 +58,38 @@ import { getAIRuntimeSettings } from "../shared/plans";
 const CHAT_SEND_CALLABLE_OPTIONS = { ...CALLABLE_OPTIONS, timeoutSeconds: 45 };
 
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+async function assertDailyMessageAllowance(businessId: string, actorUid: string): Promise<void> {
+  const allowed = await reserveCustomerDailyAllowance({
+    businessId,
+    actorUid,
+    bucket: "daily_message",
+    limit: CHAT_LIMITS.MAX_CUSTOMER_MESSAGES_PER_DAY,
+  });
+  if (!allowed) {
+    resourceExhaustedError(
+      "Llegaste al límite de mensajes de hoy con este negocio. Podrás escribir de nuevo mañana."
+    );
+  }
+}
+
+/** claimAIWindow con tope diario por cliente: sin cupo propio, la respuesta sale como plantilla. */
+async function claimCustomerAIWindow(
+  actorUid: string,
+  currentWindow: unknown,
+  params: Parameters<typeof claimAIWindow>[0]
+): ReturnType<typeof claimAIWindow> {
+  if (decideAIWindow(currentWindow, params.nowMs) === "open") {
+    const allowed = await reserveCustomerDailyAllowance({
+      businessId: params.businessId,
+      actorUid,
+      bucket: "daily_ai_window",
+      limit: CHAT_LIMITS.MAX_CUSTOMER_AI_WINDOWS_PER_DAY,
+    });
+    if (!allowed) return { granted: false, opened: false };
+  }
+  return claimAIWindow(params);
+}
 
 function timingSafeStringEqual(a: string, b: string): boolean {
   if (!a || !b) return false;
@@ -383,6 +417,14 @@ export const chatStartConversation = onCall(
       .trim()
       .slice(0, 120);
 
+    if (
+      hasPayload &&
+      !existingMsgSnap?.exists &&
+      (existingConv.data()?.controlMode || "AI_ACTIVE") === "AI_ACTIVE"
+    ) {
+      await assertDailyMessageAllowance(businessId, actorUid);
+    }
+
     let resolvedVisitorToken: string | null = null;
     let callerUid: string;
     let currentControlMode = "AI_ACTIVE";
@@ -574,6 +616,7 @@ export const chatSendCustomerMessage = onCall(
       name?: string;
       token?: string;
       images?: unknown;
+      channel?: string;
     };
 
     const target = (data.businessId || data.slug || "").trim();
@@ -644,7 +687,7 @@ export const chatSendCustomerMessage = onCall(
         customerId: callerUid,
         customerName: String(data.name || request.auth?.token?.name || "Cliente").trim().slice(0, 120),
         visitorToken: newVisitorToken,
-        channel: "mobile",
+        channel: data.channel === "web" ? "web" : "mobile",
         controlMode: "AI_ACTIVE",
         controlVersion: 1,
         status: "open",
@@ -664,6 +707,12 @@ export const chatSendCustomerMessage = onCall(
         mode: mapControlModeToMobile(convData?.controlMode, convData?.status),
         reply: null,
       };
+    }
+
+    // Chat de la tienda web: respeta el asistente desactivado (la app conserva su comportamiento).
+    const autoReplyOff = convData?.channel === "web" && aiConfig?.enabled === false;
+    if ((convData?.controlMode || "AI_ACTIVE") === "AI_ACTIVE" && !autoReplyOff) {
+      await assertDailyMessageAllowance(businessId, actorUid);
     }
 
     let imageQuota: DailyImageQuotaStatus | null = null;
@@ -738,7 +787,7 @@ export const chatSendCustomerMessage = onCall(
     let releaseWindow = false;
     let redactionUsage: ReplyChoice["usage"] | null = null;
 
-    if (effectiveControlMode === "AI_ACTIVE") {
+    if (effectiveControlMode === "AI_ACTIVE" && !autoReplyOff) {
       // La memoria corta del doc de la conversacion sustituye la consulta de mensajes previos.
       const priorMsgs: PriorMessageLike[] = readRecentTurns(convData).map((t) => ({
         senderType:
@@ -755,7 +804,7 @@ export const chatSendCustomerMessage = onCall(
 
       if (redactionOn && images.length > 0) {
         // Decision 5: la foto abre o usa la ventana y cuenta como 1 respuesta; sin cuota, a una persona.
-        const claim = await claimAIWindow({ businessId, convRef, convSnap, nowMs }).catch((err) => {
+        const claim = await claimCustomerAIWindow(actorUid, convData?.aiWindow, { businessId, convRef, convSnap, nowMs }).catch((err) => {
           console.error("[chatSendCustomerMessage] claimAIWindow (foto) fallo:", err?.message || err);
           return { granted: false, opened: false };
         });
@@ -812,7 +861,7 @@ export const chatSendCustomerMessage = onCall(
               if (!allowsNewWindow(engine.intent) && decideAIWindow(convData?.aiWindow, nowMs) !== "use") {
                 return { granted: false, opened: false };
               }
-              return claimAIWindow({ businessId, convRef, convSnap, nowMs });
+              return claimCustomerAIWindow(actorUid, convData?.aiWindow, { businessId, convRef, convSnap, nowMs });
             },
             redact: (i) => redactReply(i),
             input,
@@ -910,7 +959,7 @@ export const chatSendCustomerMessage = onCall(
           customerId: callerUid,
         }).catch(() => {})
       );
-    } else if (effectiveControlMode !== "AI_ACTIVE") {
+    } else if (effectiveControlMode !== "AI_ACTIVE" || autoReplyOff) {
       parallelOps.push(
         dispatchChatNotification({
           businessId,

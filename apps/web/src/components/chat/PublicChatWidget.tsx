@@ -5,8 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  createCustomerConversation,
-  submitCustomerMessageAndTriggerAI,
+  requestStoreChatHuman,
+  sendStoreChatMessage,
   subscribeToConversationMessages,
 } from "@/lib/ai-chat";
 import { AIMessage } from "@maat/types";
@@ -31,13 +31,18 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
   const [inputValue, setInputValue] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [nameSubmitted, setNameSubmitted] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [pendingText, setPendingText] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [isBotTyping, setIsBotTyping] = useState(false);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
+  // El id se fija antes de enviar para que un reintento no abra otra conversación.
+  const newConversationIdRef = useRef<string | null>(null);
 
   // Cargar la conversación previa de esta cuenta
   useEffect(() => {
     setMessages([]);
+    setSendError(null);
+    newConversationIdRef.current = null;
     if (!uid) {
       setConversationId(null);
       return;
@@ -72,56 +77,60 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
     const el = messagesContainerRef.current;
     if (!el) return;
     el.scrollTop = el.scrollHeight;
-  }, [isOpen, conversationId, messages.length, isBotTyping]);
+  }, [isOpen, conversationId, messages.length, isBotTyping, pendingText, sendError]);
 
-  const handleStartChat = async (e: React.FormEvent) => {
+  const customerDisplayName = () => customerName.trim() || (language === "en" ? "Customer" : "Cliente");
+
+  const handleStartChat = (e: React.FormEvent) => {
     e.preventDefault();
     if (!uid || !customerName.trim()) return;
-
-    setLoading(true);
     localStorage.setItem("maat_customer_name", customerName.trim());
     setNameSubmitted(true);
-
-    try {
-      const conv = await createCustomerConversation({
-        businessId,
-        customerId: uid,
-        customerName: customerName.trim(),
-        channel: "web",
-        initialMessage:
-          language === "en"
-            ? `Hello, I'm ${customerName.trim()}. I have a question.`
-            : `Hola, soy ${customerName.trim()}. Quisiera hacer una consulta.`,
-      });
-
-      setConversationId(conv.id);
-      localStorage.setItem(`maat_chat_${businessId}_${uid}`, conv.id);
-    } catch (err) {
-      console.error("Error creating conversation:", err);
-    } finally {
-      setLoading(false);
-    }
   };
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uid || !inputValue.trim() || !conversationId) return;
+    if (!uid || !inputValue.trim() || isBotTyping) return;
 
     const textToSend = inputValue.trim();
+    const targetId =
+      conversationId ??
+      (newConversationIdRef.current ??= `conv_web_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
     setInputValue("");
+    setSendError(null);
+    setPendingText(textToSend);
     setIsBotTyping(true);
 
     try {
-      await submitCustomerMessageAndTriggerAI({
+      await sendStoreChatMessage({
         businessId,
-        conversationId,
-        customerId: uid,
-        customerName: customerName.trim() || (language === "en" ? "Customer" : "Cliente"),
-        content: textToSend,
+        conversationId: targetId,
+        text: textToSend,
+        name: customerDisplayName(),
       });
-    } catch (err) {
+      // La suscripción empieza aquí: las reglas solo dejan leer una conversación que ya existe.
+      setConversationId(targetId);
+      localStorage.setItem(`maat_chat_${businessId}_${uid}`, targetId);
+    } catch (err: any) {
       console.error("Error sending message:", err);
+      setInputValue(textToSend);
+      setSendError(
+        err?.code === "functions/resource-exhausted" ? err.message : t("publicChat.sendError")
+      );
+    } finally {
+      setPendingText(null);
       setIsBotTyping(false);
+    }
+  };
+
+  const handleRequestHuman = async () => {
+    if (!uid || !conversationId) return;
+    setSendError(null);
+    try {
+      await requestStoreChatHuman({ businessId, conversationId, name: customerDisplayName() });
+    } catch (err) {
+      console.error("Error requesting a person:", err);
+      setSendError(t("publicChat.sendError"));
     }
   };
 
@@ -209,10 +218,10 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
                     />
                     <button
                       type="submit"
-                      disabled={loading || !customerName.trim()}
+                      disabled={!customerName.trim()}
                       className="w-full bg-primary text-black font-semibold text-xs py-2.5 rounded-xl hover:bg-primary/90 transition-all disabled:opacity-50 cursor-pointer shadow-md shadow-primary/20"
                     >
-                      {loading ? t("publicChat.starting") : t("publicChat.startChat")}
+                      {t("publicChat.startChat")}
                     </button>
                   </form>
                 </div>
@@ -280,6 +289,19 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
                     );
                   })}
 
+                  {/* Primer mensaje mientras se crea la conversación */}
+                  {pendingText && !conversationId && (
+                    <div className="flex justify-end">
+                      <div className="max-w-[80%] rounded-2xl rounded-tr-none p-3 text-xs leading-relaxed bg-primary text-black font-medium opacity-70">
+                        <p className="whitespace-pre-wrap">{pendingText}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {sendError && (
+                    <p role="alert" className="text-xs text-amber-400 text-center px-2">{sendError}</p>
+                  )}
+
                   {/* Indicador de escritura */}
                   {isBotTyping && (
                     <div className="flex items-center gap-2">
@@ -298,19 +320,30 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
               )}
             </div>
 
+            {uid && nameSubmitted && conversationId && (
+              <button
+                type="button"
+                onClick={handleRequestHuman}
+                className="py-1.5 text-[11px] text-text-secondary hover:text-primary border-t border-white/10 cursor-pointer"
+              >
+                {t("publicChat.talkToPerson")}
+              </button>
+            )}
+
             {/* Input Bar */}
             {uid && nameSubmitted && (
               <form onSubmit={handleSendMessage} className="p-3 border-t border-white/10 bg-card/40 flex gap-2">
                 <input
                   type="text"
                   placeholder={t("publicChat.inputPlaceholder")}
+                  maxLength={4000}
                   value={inputValue}
                   onChange={(e) => setInputValue(e.target.value)}
                   className="flex-1 bg-input/40 border border-white/10 rounded-xl px-3.5 py-2 text-xs text-foreground focus:outline-none focus:border-primary transition-all placeholder:text-text-secondary/60"
                 />
                 <button
                   type="submit"
-                  disabled={!inputValue.trim()}
+                  disabled={!inputValue.trim() || isBotTyping}
                   className="bg-primary text-black font-semibold p-2 rounded-xl hover:bg-primary/90 transition-all disabled:opacity-40 shrink-0 cursor-pointer"
                   aria-label={t("publicChat.sendMessage")}
                 >

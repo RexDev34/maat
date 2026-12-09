@@ -90,4 +90,4 @@ Gemini 3.5 Flash-Lite USD 0.30 / 2.50 por millón; 3.8 Flash 0.75 / 3.75 hasta e
 
 1. Hecho el 2026-12-08: AI Logic quedó en 10 solicitudes por minuto por usuario (antes 100) y el presupuesto mensual del proyecto en $300 MXN, con avisos al 50, 90 y 100 %. El presupuesto solo avisa; no detiene el gasto.
 2. El cupo se revisa en el navegador antes de llamar a Gemini; un cliente modificado puede saltarlo.
-3. El chat público de la tienda pide iniciar sesión. A un cliente con sesión que no es del equipo todavía no le contesta la IA: la configuración del asistente solo la puede leer el equipo (visto en las reglas, no probado).
+3. El chat público de la tienda pide iniciar sesión y contesta desde el servidor con el motor de la app (plantillas: sin costo de IA mientras `assistantRedaction` esté apagado). Cada cliente tiene un tope de 40 mensajes y 2 consultas de IA al día por negocio. Pendiente: un cliente con conocimientos técnicos todavía puede llamar `commitAIReply` en su propia conversación.
