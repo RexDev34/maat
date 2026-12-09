@@ -84,7 +84,8 @@ export { plansDailyMaintenance } from "./plans/maintenance";
 // 5c. QR de cliente / sucursal / ticket (docs/clientes-qr-contrato.md)
 // ============================================================================
 export { clientQrOnBusinessCreated } from "./client-qr/ensureQr";
-export { clientQrOnCustomerWritten } from "./client-qr/callables";
+export { clientQrOnCustomerWritten, clientQrOnSaleWritten } from "./client-qr/callables";
+export { clientQrDailyRetention } from "./client-qr/retention";
 
 // ============================================================================
 // 6. Grouped Cross-Platform & Mobile Callables (Firebase v2 group-fn naming)
@@ -116,6 +117,8 @@ import { customersLinkByPhone } from "./customers/linkByPhone";
 import { clientQrEnsureMyClientQr } from "./client-qr/ensureQr";
 import {
   clientQrAddClientByQr,
+  clientQrGetTicket,
+  clientQrResolveBranchQr,
   clientQrPreviewClientByQr,
   clientQrUnlinkBusiness,
 } from "./client-qr/callables";
@@ -158,4 +161,6 @@ export const clientQr = {
   previewClientByQr: clientQrPreviewClientByQr,
   addClientByQr: clientQrAddClientByQr,
   unlinkBusiness: clientQrUnlinkBusiness,
+  getTicket: clientQrGetTicket,
+  resolveBranchQr: clientQrResolveBranchQr,
 };

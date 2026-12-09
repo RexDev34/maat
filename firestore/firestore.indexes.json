@@ -643,6 +643,20 @@
       "collectionGroup": "chunks",
       "fieldPath": "services",
       "indexes": []
+    },
+    {
+      "collectionGroup": "purchases",
+      "fieldPath": "noteExpiresAt",
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION_GROUP"
+        }
+      ]
     }
   ]
 }

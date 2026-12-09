@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@maat/client-qr": "workspace:*",
     "@maat/core": "workspace:*",
     "@maat/plans": "workspace:*",
     "@maat/types": "workspace:*",

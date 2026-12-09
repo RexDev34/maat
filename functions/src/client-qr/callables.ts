@@ -4,7 +4,10 @@ import * as logger from "firebase-functions/logger";
 import { CALLABLE_OPTIONS } from "../shared/constants";
 import { failedPreconditionError, invalidArgumentError } from "../shared/errors";
 import { verifyAuthenticated, verifyBusinessMember } from "../security/authorization";
+import { enforceRateLimit } from "../security/rateLimits";
 import { isClientQrEnabled } from "./flag";
+import { processSaleWritten } from "./sales";
+import { getTicket, resolveBranch } from "./tickets";
 import { addClient, previewClient, syncBusinessLink, unlinkBusiness } from "./clients";
 
 async function requireFlag() {
@@ -67,3 +70,51 @@ export const clientQrOnCustomerWritten = onDocumentWritten(
     }
   }
 );
+
+/**
+ * Consulta de ticket por QR (Maat-Mobile). Responde `{ available: false }` para cualquier caso no
+ * permitido (inexistente, de otra persona o vencido); nunca revela si el ticket existe.
+ */
+export const clientQrGetTicket = onCall(CALLABLE_OPTIONS, async (request) => {
+  const actor = verifyAuthenticated(request);
+  await requireFlag();
+  await enforceRateLimit({ businessId: "ticket-qr", actorUid: actor.uid, bucket: "tracking_lookup", maxRequests: 30, windowMs: 60_000 });
+  const token = (request.data as { token?: unknown } | undefined)?.token;
+  return getTicket({
+    uid: actor.uid,
+    token,
+    isMember: async (businessId) => {
+      try {
+        await verifyBusinessMember(request, businessId);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
+});
+
+/** Datos públicos de una sucursal a partir de su QR (abre su perfil en la app). */
+export const clientQrResolveBranchQr = onCall(CALLABLE_OPTIONS, async (request) => {
+  const actor = verifyAuthenticated(request);
+  await requireFlag();
+  await enforceRateLimit({ businessId: "branch-qr", actorUid: actor.uid, bucket: "tracking_lookup", maxRequests: 30, windowMs: 60_000 });
+  return resolveBranch({ token: (request.data as { token?: unknown } | undefined)?.token });
+});
+
+/** Vincula la venta con el cliente escaneado sin internet, crea el índice del ticket y el historial del cliente. */
+export const clientQrOnSaleWritten = onDocumentWritten("businesses/{bid}/sales/{saleId}", async (event) => {
+  if (!(await isClientQrEnabled())) return;
+  try {
+    await processSaleWritten({
+      businessId: event.params.bid,
+      saleId: event.params.saleId,
+      before: event.data?.before?.data(),
+      after: event.data?.after?.data(),
+    });
+  } catch (err) {
+    // La venta ya esta guardada: un fallo aqui nunca la afecta; el reintento del trigger es idempotente.
+    logger.error("clientQr.sale.failed", { bid: event.params.bid, saleId: event.params.saleId, err: String(err) });
+    throw err;
+  }
+});

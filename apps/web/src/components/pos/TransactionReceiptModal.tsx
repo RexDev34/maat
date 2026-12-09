@@ -10,6 +10,8 @@ import { getBusinessSettings, BusinessSettings } from '@/lib/business';
 import { useTranslation } from '@/context/LanguageContext';
 import { useAlertModal } from '@/context/AlertModalContext';
 import { ThermalTicketShell } from '@/components/tickets/ThermalTicketShell';
+import { buildQrUrl } from '@maat/client-qr';
+import { CLIENT_QR_ENABLED } from '@/lib/flags';
 import {
   DEFAULT_SALE_POLICIES,
   ThermalPaperWidth,
@@ -75,9 +77,13 @@ export default function TransactionReceiptModal({
 
   const origin =
     typeof window !== 'undefined' ? window.location.origin : 'https://maat.app';
-  const qrValue = settings?.slug
-    ? `${origin}/store/${settings.slug}?nota=${encodeURIComponent(folio)}`
-    : `MAAT|NOTA_REMISION|${folio}|${formatTicketDate(sale.createdAt)}|TOTAL:${sale.total.toFixed(2)} ${currency}`;
+  // Con clientQrEnabled y un ticketToken, el QR abre el ticket en la app MAAT; si no, queda como siempre.
+  const useTicketQr = CLIENT_QR_ENABLED && Boolean(sale.ticketToken);
+  const qrValue = useTicketQr
+    ? buildQrUrl(process.env.NEXT_PUBLIC_APP_URL || origin, 'ticket', sale.ticketToken as string)
+    : settings?.slug
+      ? `${origin}/store/${settings.slug}?nota=${encodeURIComponent(folio)}`
+      : `MAAT|NOTA_REMISION|${folio}|${formatTicketDate(sale.createdAt)}|TOTAL:${sale.total.toFixed(2)} ${currency}`;
 
   const policiesText =
     (settings?.receiptPolicies || '').trim() || DEFAULT_SALE_POLICIES;
@@ -202,7 +208,11 @@ export default function TransactionReceiptModal({
             dateText={formatTicketDate(sale.createdAt)}
             timeText={formatTicketTime(sale.createdAt)}
             qrValue={qrValue}
-            qrCaption="Escanea para consultar el estatus de tu nota y verificar tu garantía"
+            qrCaption={
+              useTicketQr
+                ? 'Consulta tu ticket'
+                : 'Escanea para consultar el estatus de tu nota y verificar tu garantía'
+            }
             policiesText={policiesText}
             footerMessage={footerMessage}
           >

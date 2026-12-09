@@ -188,8 +188,14 @@ async function findManualMatch(
 
 export async function addClient(input: QrInput): Promise<AddResult> {
   const uid = await resolveQr(input);
-  const bid = input.businessId;
-  const now = input.now ?? Date.now();
+  return addClientForUser({ businessId: input.businessId, uid, now: input.now });
+}
+
+/** Alta/vinculo de una cuenta ya resuelta (lo usa tambien el trigger de ventas con `pendingClientQrToken`). */
+export async function addClientForUser(p: { businessId: string; uid: string; now?: number }): Promise<AddResult> {
+  const uid = p.uid;
+  const bid = p.businessId;
+  const now = p.now ?? Date.now();
 
   const profile = await loadSharedProfile(uid);
   const { tenantId, data: tenant } = await loadTenant(bid);

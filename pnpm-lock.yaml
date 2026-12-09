@@ -241,6 +241,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@maat/client-qr':
+        specifier: workspace:*
+        version: link:../../packages/client-qr
       '@maat/core':
         specifier: workspace:*
         version: link:../../packages/core

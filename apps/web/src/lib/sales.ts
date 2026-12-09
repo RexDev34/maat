@@ -33,6 +33,9 @@ export interface SaleExtraMetadata {
   customerAddress?: string;
   authorizationCode?: string;
   taxRate?: number;
+  /** QR de clientes (opcional, solo con el flag clientQrEnabled). */
+  ticketToken?: string;
+  pendingClientQrToken?: string;
 }
 
 export interface Sale {
@@ -66,6 +69,11 @@ export interface Sale {
   syncedFrom?: 'offline';
   localId?: string;
   createdAt?: any;
+  /** QR de clientes: los llena el dispositivo al vender / el servidor al sincronizar. Todos opcionales. */
+  ticketToken?: string;
+  pendingClientQrToken?: string;
+  clientQrStatus?: 'linked' | 'invalid' | 'limit' | 'error';
+  status?: 'CANCELLED' | 'REFUNDED';
 }
 
 export interface OfflineSale {
@@ -88,6 +96,8 @@ export interface OfflineSale {
   total: number;
   createdAt: string;
   synced: boolean;
+  ticketToken?: string;
+  pendingClientQrToken?: string;
 }
 
 const OFFLINE_SALES_KEY = (bid: string) => `maat_offline_sales_${bid}`;
@@ -552,6 +562,8 @@ export const processSaleOnline = async (
     if (extra?.authorizationCode) saleRecord.authorizationCode = extra.authorizationCode;
     if (typeof extra?.taxRate === 'number' && extra.taxRate > 0) saleRecord.taxRate = extra.taxRate;
     if (receiptUrl) saleRecord.receiptUrl = receiptUrl;
+    if (extra?.ticketToken) saleRecord.ticketToken = extra.ticketToken;
+    if (extra?.pendingClientQrToken) saleRecord.pendingClientQrToken = extra.pendingClientQrToken;
     if (offlineLocalId) {
       saleRecord.syncedFrom = 'offline';
       saleRecord.localId = offlineLocalId;
@@ -671,6 +683,8 @@ export const syncOfflineSales = async (
           customerAddress: sale.customerAddress,
           authorizationCode: sale.authorizationCode,
           taxRate: sale.taxRate,
+          ticketToken: sale.ticketToken,
+          pendingClientQrToken: sale.pendingClientQrToken,
         }
       );
       removeOfflineSale(businessId, sale.localId);
@@ -728,7 +742,9 @@ export const processSale = async (
       subtotal,
       total,
       createdAt: new Date().toISOString(),
-      synced: false
+      synced: false,
+      ticketToken: extra?.ticketToken,
+      pendingClientQrToken: extra?.pendingClientQrToken,
     };
     saveOfflineSale(businessId, offlineRecord);
     return `offline_${localId}`;
@@ -780,7 +796,9 @@ export const processSale = async (
         subtotal,
         total,
         createdAt: new Date().toISOString(),
-        synced: false
+        synced: false,
+        ticketToken: extra?.ticketToken,
+        pendingClientQrToken: extra?.pendingClientQrToken,
       };
       saveOfflineSale(businessId, offlineRecord);
       return `offline_${localId}`;

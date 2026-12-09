@@ -16,6 +16,7 @@ import { useTranslation } from '@/context/LanguageContext';
 import { useAlertModal } from '@/context/AlertModalContext';
 import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
 import { hasPermission, Role } from '@/lib/rbac';
+import { generateTicketToken } from '@/lib/ticket-token';
 
 const SERVICES_FILTER = '__SERVICES__';
 
@@ -210,6 +211,8 @@ export default function POSPage() {
       const saleExtra: SaleExtraMetadata = {
         ...extra,
         taxRate: taxRate > 0 ? taxRate : undefined,
+        // QR del ticket: undefined con el flag apagado o si el dispositivo no puede generarlo.
+        ticketToken: extra?.ticketToken ?? generateTicketToken(),
       };
       
       const saleId = await processSale(
@@ -254,6 +257,7 @@ export default function POSPage() {
         customerName,
         customerPhone: saleExtra.customerPhone,
         customerAddress: saleExtra.customerAddress,
+        ticketToken: saleExtra.ticketToken,
         createdAt: new Date(),
         syncedFrom: isOfflineSale ? 'offline' : undefined
       } as Sale);
