@@ -1,6 +1,8 @@
 "use client";
 
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   createCustomerConversation,
@@ -10,6 +12,7 @@ import {
 import { AIMessage } from "@maat/types";
 import { formatAssistantDisplayName } from "@maat/core";
 import { useTranslation } from "@/context/LanguageContext";
+import { useAuth } from "@/components/auth/AuthProvider";
 
 interface PublicChatWidgetProps {
   businessId: string;
@@ -18,6 +21,9 @@ interface PublicChatWidgetProps {
 
 export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetProps) {
   const { t, language } = useTranslation();
+  const { user, loading: authLoading } = useAuth();
+  const uid = user?.uid ?? null;
+  const returnUrl = encodeURIComponent(usePathname() || "/");
   const assistantDisplayName = formatAssistantDisplayName(businessName);
   const [isOpen, setIsOpen] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -29,20 +35,20 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
   const [isBotTyping, setIsBotTyping] = useState(false);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
 
-  // Cargar sesión previa del almacenamiento local
+  // Cargar la conversación previa de esta cuenta
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const storedConv = localStorage.getItem(`maat_chat_${businessId}`);
+    setMessages([]);
+    if (!uid) {
+      setConversationId(null);
+      return;
+    }
     const storedName = localStorage.getItem("maat_customer_name");
-
     if (storedName) {
       setCustomerName(storedName);
       setNameSubmitted(true);
     }
-    if (storedConv) {
-      setConversationId(storedConv);
-    }
-  }, [businessId]);
+    setConversationId(localStorage.getItem(`maat_chat_${businessId}_${uid}`));
+  }, [businessId, uid]);
 
   // Escuchar mensajes en tiempo real solo cuando el widget está abierto
   useEffect(() => {
@@ -70,17 +76,16 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
 
   const handleStartChat = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName.trim()) return;
+    if (!uid || !customerName.trim()) return;
 
     setLoading(true);
     localStorage.setItem("maat_customer_name", customerName.trim());
     setNameSubmitted(true);
 
     try {
-      const guestUid = `guest_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const conv = await createCustomerConversation({
         businessId,
-        customerId: guestUid,
+        customerId: uid,
         customerName: customerName.trim(),
         channel: "web",
         initialMessage:
@@ -90,7 +95,7 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
       });
 
       setConversationId(conv.id);
-      localStorage.setItem(`maat_chat_${businessId}`, conv.id);
+      localStorage.setItem(`maat_chat_${businessId}_${uid}`, conv.id);
     } catch (err) {
       console.error("Error creating conversation:", err);
     } finally {
@@ -100,7 +105,7 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputValue.trim() || !conversationId) return;
+    if (!uid || !inputValue.trim() || !conversationId) return;
 
     const textToSend = inputValue.trim();
     setInputValue("");
@@ -110,7 +115,7 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
       await submitCustomerMessageAndTriggerAI({
         businessId,
         conversationId,
-        customerId: `guest_${customerName}`,
+        customerId: uid,
         customerName: customerName.trim() || (language === "en" ? "Customer" : "Cliente"),
         content: textToSend,
       });
@@ -161,7 +166,27 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
 
             {/* Chat Body */}
             <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 space-y-3 custom-scrollbar">
-              {!nameSubmitted ? (
+              {!uid ? (
+                authLoading ? null : (
+                  <div className="h-full flex flex-col justify-center items-center text-center p-4 space-y-4">
+                    <div className="space-y-1">
+                      <h5 className="font-heading font-semibold text-base">{t("publicChat.signInTitle")}</h5>
+                      <p className="text-xs text-text-secondary">
+                        {t("publicChat.signInPrompt", { name: assistantDisplayName })}
+                      </p>
+                    </div>
+                    <Link
+                      href={`/login?returnUrl=${returnUrl}`}
+                      className="w-full bg-primary text-black font-semibold text-xs py-2.5 rounded-xl hover:bg-primary/90 transition-all"
+                    >
+                      {t("publicChat.signInButton")}
+                    </Link>
+                    <Link href={`/register?returnUrl=${returnUrl}`} className="text-xs text-primary hover:underline">
+                      {t("publicChat.createAccount")}
+                    </Link>
+                  </div>
+                )
+              ) : !nameSubmitted ? (
                 <div className="h-full flex flex-col justify-center items-center text-center p-4 space-y-4">
                   <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-2xl text-primary">
                     👋
@@ -274,7 +299,7 @@ export function PublicChatWidget({ businessId, businessName }: PublicChatWidgetP
             </div>
 
             {/* Input Bar */}
-            {nameSubmitted && (
+            {uid && nameSubmitted && (
               <form onSubmit={handleSendMessage} className="p-3 border-t border-white/10 bg-card/40 flex gap-2">
                 <input
                   type="text"

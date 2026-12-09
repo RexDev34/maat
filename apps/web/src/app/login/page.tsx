@@ -37,10 +37,16 @@ export default function LoginPage() {
     return '/admin';
   };
 
+  // Un cliente sin negocio que viene de una tienda regresa a ella, no al alta de negocio.
+  const getDestination = (needsOnboarding?: boolean): string => {
+    const returnUrl = getSafeReturnUrl();
+    return needsOnboarding && !returnUrl.startsWith('/store/') ? '/onboarding' : returnUrl;
+  };
+
   // Automatically redirect once AuthProvider finishes hydrating an active session
   useEffect(() => {
     if (authLoading || profileError || !user) return;
-    router.replace(user.needsOnboarding ? '/onboarding' : getSafeReturnUrl());
+    router.replace(getDestination(user.needsOnboarding));
   }, [authLoading, profileError, user, router]);
 
   const handleEmailSignIn = async (e: React.FormEvent) => {
@@ -50,7 +56,7 @@ export default function LoginPage() {
     try {
       const cred = await signInWithEmailAndPassword(auth, email, password);
       const hydrated = await hydrateUser(cred.user);
-      router.replace(hydrated?.needsOnboarding ? '/onboarding' : getSafeReturnUrl());
+      router.replace(getDestination(hydrated?.needsOnboarding));
     } catch (err: any) {
       setError(err.message || t('auth.errorLogin'));
       setLoading(false);
@@ -65,7 +71,7 @@ export default function LoginPage() {
     try {
       const cred = await signInWithPopup(auth, provider);
       const hydrated = await hydrateUser(cred.user);
-      router.replace(hydrated?.needsOnboarding ? '/onboarding' : getSafeReturnUrl());
+      router.replace(getDestination(hydrated?.needsOnboarding));
     } catch (err: any) {
       setError(err.message || t('auth.errorGoogle'));
       setOauthLoading(null);
@@ -81,7 +87,7 @@ export default function LoginPage() {
     try {
       const cred = await signInWithPopup(auth, provider);
       const hydrated = await hydrateUser(cred.user);
-      router.replace(hydrated?.needsOnboarding ? '/onboarding' : getSafeReturnUrl());
+      router.replace(getDestination(hydrated?.needsOnboarding));
     } catch (err: any) {
       setError(err.message || t('auth.errorApple'));
       setOauthLoading(null);

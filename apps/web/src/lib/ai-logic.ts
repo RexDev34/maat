@@ -46,7 +46,7 @@ export function getFirebaseAIInstance() {
       : new VertexAIBackend("global");
   // Limited-use App Check tokens: short lived, and single use once replay
   // protection is turned on for AI Logic in the Firebase console.
-  return getAI(app, { backend, useLimitedUseAppCheckTokens: true });
+  return getAI(app, { backend });
 }
 
 /** Google responde 404/403 cuando el proyecto no puede usar un modelo (retirado o restringido). */

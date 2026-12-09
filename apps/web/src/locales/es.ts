@@ -322,6 +322,10 @@ export const es = {
     inputPlaceholder: "Escribe tu consulta sobre piezas, precios...",
     sendMessage: "Enviar mensaje",
     openChat: "Abrir asistente de chat",
+    signInTitle: "Inicia sesión para chatear",
+    signInPrompt: "Necesitas una cuenta para enviar mensajes a {name}.",
+    signInButton: "Iniciar sesión",
+    createAccount: "Crear una cuenta",
   },
   reviewsModule: {
     title: "Reseñas y Reputación",

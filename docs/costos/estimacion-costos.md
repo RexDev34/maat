@@ -69,7 +69,7 @@ Con pocos negocios el costo real es menor, porque las cuotas gratuitas de Fireba
 
 ## reCAPTCHA (App Check)
 
-La web pide un token de un solo uso por cada llamada de IA, y cada token es una evaluación de reCAPTCHA. Según fuentes de terceros: 10,000 gratis al mes, USD 8 de 10,001 a 100,000 y USD 1 por cada 1,000 después. No está en las tablas. Sin tokens de un solo uso (`useLimitedUseAppCheckTokens`) se pide uno por hora de sesión. La protección contra reutilización todavía no está activada en la consola, así que hoy ese gasto no aporta protección extra.
+Desde el 2026-12-08 la web ya no usa tokens de un solo uso: App Check reutiliza el token durante su vigencia (alrededor de una evaluación de reCAPTCHA por hora de sesión), así que reCAPTCHA no crece con cada llamada de IA. Según fuentes de terceros: 10,000 evaluaciones gratis al mes, USD 8 de 10,001 a 100,000 y USD 1 por cada 1,000 después. No está en las tablas. Si algún día se activa la protección contra reutilización en la consola, hay que volver a poner `useLimitedUseAppCheckTokens`.
 
 ## Supuestos de infraestructura por negocio
 
@@ -88,6 +88,6 @@ Gemini 3.5 Flash-Lite USD 0.30 / 2.50 por millón; 3.8 Flash 0.75 / 3.75 hasta e
 
 ## Riesgos
 
-1. AI Logic permite 100 solicitudes por minuto por usuario por defecto. Conviene bajarlo a 10 en la consola y poner alerta de presupuesto.
+1. Hecho el 2026-12-08: AI Logic quedó en 10 solicitudes por minuto por usuario (antes 100) y el presupuesto mensual del proyecto en $300 MXN, con avisos al 50, 90 y 100 %. El presupuesto solo avisa; no detiene el gasto.
 2. El cupo se revisa en el navegador antes de llamar a Gemini; un cliente modificado puede saltarlo.
-3. El chat público de la tienda en la web exige permisos que un visitante sin sesión no tiene (visto en las reglas, no probado).
+3. El chat público de la tienda pide iniciar sesión. A un cliente con sesión que no es del equipo todavía no le contesta la IA: la configuración del asistente solo la puede leer el equipo (visto en las reglas, no probado).

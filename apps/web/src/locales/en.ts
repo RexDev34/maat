@@ -322,6 +322,10 @@ export const en = {
     inputPlaceholder: "Type your query about parts, pricing...",
     sendMessage: "Send message",
     openChat: "Open chat assistant",
+    signInTitle: "Sign in to chat",
+    signInPrompt: "You need an account to send messages to {name}.",
+    signInButton: "Sign in",
+    createAccount: "Create an account",
   },
   reviewsModule: {
     title: "Reviews & Reputation",
