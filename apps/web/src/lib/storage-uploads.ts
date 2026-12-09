@@ -233,7 +233,8 @@ export async function compressImageForStorage(
     let bestBlob = await canvasToBlob(canvas, targetMime, quality);
 
     if (!bestBlob || bestBlob.type !== 'image/webp') {
-      targetMime = 'image/jpeg';
+      // JPEG no tiene alfa: los logos (assets) caen a PNG para conservar la transparencia.
+      targetMime = subfolder === 'assets' ? 'image/png' : 'image/jpeg';
       bestBlob = await canvasToBlob(canvas, targetMime, quality);
     }
 
