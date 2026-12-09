@@ -52,9 +52,8 @@ async function seed(bid, convId, conv = {}) {
 const aiQueriesOf = async (bid) =>
   (await db.doc(`businesses/${bid}/usage/current`).get()).get("aiQueries") ?? 0;
 
-async function commit(bid, convId, n, extra = {}) {
-  // El cliente solo puede comprometer cuando el ultimo turno es suyo.
-  await db.doc(`businesses/${bid}/conversations/${convId}`).update({ lastMessageSenderType: "CUSTOMER" });
+// Por defecto guarda el equipo del negocio (aqui, el dueno).
+async function commit(bid, convId, n, extra = {}, actorUid = `owner_${bid}`) {
   const ver = (await db.doc(`businesses/${bid}/conversations/${convId}`).get()).get("controlVersion");
   return commitAIReply.run({
     data: {
@@ -65,7 +64,7 @@ async function commit(bid, convId, n, extra = {}) {
       expectedControlVersion: ver,
       ...extra,
     },
-    auth: { uid: CUSTOMER, token: {} },
+    auth: { uid: actorUid, token: {} },
     rawRequest: { headers: {} },
   });
 }
@@ -171,4 +170,16 @@ test("reintento idempotente de la respuesta 40 devuelve el mensaje guardado, sin
   assert.equal(retry.message.id, fortieth.message.id);
   assert.equal((await db.doc(`businesses/${bid}/conversations/${convId}`).get()).get("aiWindow.replies"), 40);
   assert.equal(await aiQueriesOf(bid), 0);
+});
+
+test("el cliente de la conversacion no puede publicar respuestas como el asistente", { skip }, async () => {
+  const bid = uid("biz");
+  const convId = uid("conv");
+  await seed(bid, convId);
+
+  await assert.rejects(() => commit(bid, convId, 1, {}, CUSTOMER), { code: "permission-denied" });
+
+  assert.equal(await aiQueriesOf(bid), 0);
+  const msgs = await db.collection(`businesses/${bid}/conversations/${convId}/messages`).get();
+  assert.equal(msgs.size, 0);
 });

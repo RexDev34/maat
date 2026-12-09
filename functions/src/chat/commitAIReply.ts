@@ -84,7 +84,8 @@ export const commitAIReply = onCall(
       ? data.toolsUsed.filter((t): t is CustomerToolName => ALL_CUSTOMER_TOOLS.includes(t))
       : [];
 
-    const access = await verifyConversationAccess(request, businessId, conversationId, false);
+    // Solo el equipo: al cliente le contesta el servidor (chat-sendCustomerMessage).
+    const access = await verifyConversationAccess(request, businessId, conversationId, true);
     await enforceRateLimit({
       businessId,
       actorUid: access.actorUid,
@@ -179,18 +180,6 @@ export const commitAIReply = onCall(
         conv.controlMode === "HUMAN_ACTIVE" ||
         (aiConfig && aiConfig.enabled === false)
       ) {
-        return {
-          committed: false,
-          modeResult: "REJECTED_CONTROL_MODE",
-          currentControlVersion: conv.controlVersion,
-          currentControlMode: conv.controlMode,
-        };
-      }
-
-      // Guard against customer-side AI message forgery / unsolicited AI spam:
-      // non-staff callers can only commit an AI reply when the last turn in the
-      // conversation is an unanswered CUSTOMER message.
-      if (!access.isBusinessStaff && conv.lastMessageSenderType !== "CUSTOMER") {
         return {
           committed: false,
           modeResult: "REJECTED_CONTROL_MODE",
