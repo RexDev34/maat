@@ -4,10 +4,13 @@ import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PaymentMethod, SaleExtraMetadata } from '@/lib/sales';
 import { getCustomers, Customer } from '@/lib/customers';
+import { invalidateCache } from '@/lib/cache';
 import { useAuth } from '@/components/auth/AuthProvider';
 import { useTranslation } from '@/context/LanguageContext';
 import { TermsAndPoliciesModal } from '@/components/legal/TermsAndPoliciesModal';
 import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
+import ScanCustomerControl from '@/components/pos/ScanCustomerControl';
+import { CLIENT_QR_ENABLED } from '@/lib/flags';
 
 interface CheckoutModalProps {
   isOpen: boolean;
@@ -38,6 +41,8 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [isCustomerDropdownOpen, setIsCustomerDropdownOpen] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
+  // QR de cliente escaneado sin poder validarlo: viaja con la venta y el servidor lo resuelve al guardarla.
+  const [pendingClientQrToken, setPendingClientQrToken] = useState<string | undefined>(undefined);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [isTermsModalOpen, setIsTermsModalOpen] = useState(false);
   
@@ -76,6 +81,7 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
       setReceiptFile(null);
       setReceiptPreview('');
       setSelectedCustomerId('');
+      setPendingClientQrToken(undefined);
       setIsCustomerDropdownOpen(false);
       setTermsAccepted(false);
     }
@@ -193,6 +199,28 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
                 )}
               </AnimatePresence>
             </div>
+
+            {CLIENT_QR_ENABLED && user?.currentBusinessId && (
+              <ScanCustomerControl
+                businessId={user.currentBusinessId}
+                pending={Boolean(pendingClientQrToken) && selectedCustomerId === ''}
+                onPendingToken={(token) => {
+                  setPendingClientQrToken(token);
+                  if (token) setSelectedCustomerId('');
+                }}
+                onCustomer={(customerId, customerName) => {
+                  // Selecciona al cliente en el mismo selector de siempre; refresca la lista sin bloquear.
+                  setSelectedCustomerId(customerId);
+                  setCustomers((prev) =>
+                    prev.some((c) => c.id === customerId) ? prev : [...prev, { id: customerId, name: customerName }]
+                  );
+                  if (user?.currentBusinessId) {
+                    invalidateCache(`customers_${user.currentBusinessId}`);
+                    getCustomers(user.currentBusinessId).then(setCustomers).catch(() => {});
+                  }
+                }}
+              />
+            )}
 
             <div>
               <p className="text-sm font-medium text-text-secondary mb-3">{t('pos.paymentMethod')}</p>
@@ -408,6 +436,7 @@ export default function CheckoutModal({ isOpen, onClose, onConfirm, total, loadi
                   customerPhone: selectedCustomer?.phone || selectedCustomer?.whatsapp || undefined,
                   customerAddress: selectedCustomer?.address || undefined,
                   authorizationCode: authorizationCode.trim() || undefined,
+                  pendingClientQrToken: !selectedCustomer && selectedCustomerId === '' ? pendingClientQrToken : undefined,
                 }
               );
             }} 

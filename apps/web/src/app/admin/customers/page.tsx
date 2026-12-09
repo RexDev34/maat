@@ -11,6 +11,9 @@ import LimitReachedModal from '@/components/subscription/LimitReachedModal';
 import { PhoneInput } from '@/components/ui/PhoneInput';
 import { ScrollIndicatorArea } from '@/components/ui/ScrollIndicatorArea';
 import { useTranslation } from '@/context/LanguageContext';
+import ScanClientFlow from '@/components/customers/ScanClientFlow';
+import { CLIENT_QR_ENABLED } from '@/lib/flags';
+import { invalidateCache } from '@/lib/cache';
 import { useAlertModal } from '@/context/AlertModalContext';
 
 export default function CustomersPage() {
@@ -51,6 +54,20 @@ export default function CustomersPage() {
   useEffect(() => {
     fetchCustomers();
   }, [user?.currentBusinessId]);
+
+  // Cliente agregado con QR: refresca la lista y abre su ficha.
+  const handleQrAdded = async (customerId: string) => {
+    if (!user?.currentBusinessId) return;
+    invalidateCache(`customers_${user.currentBusinessId}`);
+    try {
+      const data = await getCustomers(user.currentBusinessId);
+      setCustomers(data);
+      const found = data.find((c) => c.id === customerId);
+      if (found) setViewingCustomer(found);
+    } catch (err) {
+      console.error('Error refreshing customers after QR add:', err);
+    }
+  };
 
   const handleCreate = () => {
     setEditingCustomer(undefined);
@@ -130,6 +147,14 @@ export default function CustomersPage() {
           <h1 className="text-3xl font-heading font-semibold">{t('customers.title')}</h1>
           <p className="text-text-secondary mt-1">{t('customers.subtitle')}</p>
         </div>
+        <div className="flex flex-col-reverse md:flex-row gap-3 w-full md:w-auto">
+        {CLIENT_QR_ENABLED && user?.currentBusinessId && (
+          <ScanClientFlow
+            businessId={user.currentBusinessId}
+            onAdded={handleQrAdded}
+            onLimitReached={() => setIsLimitReached(true)}
+          />
+        )}
         <button 
           onClick={handleCreate}
           className="w-full md:w-auto sm:min-w-[170px] h-11 bg-primary text-background font-semibold px-5 rounded-xl hover:shadow-[0_0_15px_rgba(32,201,151,0.3)] transition-all flex items-center justify-center gap-2 shrink-0 cursor-pointer"
@@ -139,6 +164,7 @@ export default function CustomersPage() {
           </svg>
           <span className="truncate">{t('customers.addCustomer')}</span>
         </button>
+        </div>
       </div>
 
       {/* Toolbar */}

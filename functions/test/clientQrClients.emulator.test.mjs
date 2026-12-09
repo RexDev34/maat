@@ -90,6 +90,7 @@ test("alta: crea cliente vinculado con solo los datos compartidos", { skip }, as
   const u = await user();
   const r = await clients.addClient({ businessId: bid, actorUid: actor(), token: u.token });
   assert.equal(r.status, "created");
+  assert.equal(r.customerName, "Ana Perez");
   const [c] = await customersOf(bid);
   assert.equal(c.id, r.customerId);
   assert.equal(c.name, "Ana Perez");

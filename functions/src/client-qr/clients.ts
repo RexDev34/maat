@@ -159,6 +159,7 @@ export async function previewClient(input: QrInput): Promise<PreviewResult> {
 export type AddStatus = "created" | "linked" | "existing";
 export interface AddResult {
   customerId: string;
+  customerName: string;
   status: AddStatus;
 }
 
@@ -210,7 +211,9 @@ export async function addClientForUser(p: { businessId: string; uid: string; now
   const result = await db.runTransaction(async (tx): Promise<AddResult> => {
     // 1) Lecturas
     const linked = await tx.get(customers.where("linkedUserId", "==", uid).limit(1));
-    if (!linked.empty) return { customerId: linked.docs[0]!.id, status: "existing" };
+    if (!linked.empty) {
+      return { customerId: linked.docs[0]!.id, customerName: String(linked.docs[0]!.data().name ?? ""), status: "existing" };
+    }
 
     const manual = await findManualMatch(tx, bid, profile);
     let quota: { limit: number; used: number; planManaged: boolean } | null = null;
@@ -233,7 +236,7 @@ export async function addClientForUser(p: { businessId: string; uid: string; now
       if (!d.email && profile.email) patch.email = profile.email;
       if (!d.photoURL && profile.photoURL) patch.photoURL = profile.photoURL;
       tx.update(manual.ref, patch);
-      return { customerId: manual.id, status: "linked" };
+      return { customerId: manual.id, customerName: String(d.name ?? profile.displayName), status: "linked" };
     }
 
     if (quota && quota.planManaged && !evaluateLimit(quota.limit, quota.used).allowed) {
@@ -256,7 +259,7 @@ export async function addClientForUser(p: { businessId: string; uid: string; now
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     });
-    return { customerId: ref.id, status: "created" };
+    return { customerId: ref.id, customerName: profile.displayName, status: "created" };
   });
 
   if (result.status !== "existing") {

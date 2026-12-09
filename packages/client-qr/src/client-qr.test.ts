@@ -84,3 +84,32 @@ describe('personas', () => {
     expect(normalizeEmail('nope')).toBeNull();
   });
 });
+
+import { CLIENT_QR_FUNCTIONS, classifyQrError, createClientQrApi } from './index';
+
+describe('contrato', () => {
+  it('el cliente tipado llama a la funcion correcta con sus datos', async () => {
+    const calls: Array<[string, unknown]> = [];
+    const api = createClientQrApi(async (name, data) => {
+      calls.push([name, data]);
+      return { ok: true } as never;
+    });
+    await api.addClientByQr({ businessId: 'b1', token: 'x' });
+    await api.ensureMyClientQr();
+    await api.getTicket({ token: 't' });
+    expect(calls).toEqual([
+      [CLIENT_QR_FUNCTIONS.addClientByQr, { businessId: 'b1', token: 'x' }],
+      ['clientQr-ensureMyClientQr', {}],
+      ['clientQr-getTicket', { token: 't' }],
+    ]);
+  });
+  it('clasifica los errores', () => {
+    expect(classifyQrError({ code: 'functions/not-found' })).toBe('invalid');
+    expect(classifyQrError({ code: 'functions/resource-exhausted', details: { code: 'PLAN_LIMIT_REACHED' } })).toBe('limit');
+    expect(classifyQrError({ code: 'functions/resource-exhausted', details: { code: 'QR_LOCKED' } })).toBe('locked');
+    expect(classifyQrError({ code: 'functions/failed-precondition', details: { code: 'FEATURE_DISABLED' } })).toBe('disabled');
+    expect(classifyQrError({ code: 'functions/failed-precondition', details: { code: 'BRANCH_OVER_LIMIT' } })).toBe('overLimitBranch');
+    expect(classifyQrError({ code: 'functions/unavailable' })).toBe('offline');
+    expect(classifyQrError(new Error('x'))).toBe('other');
+  });
+});

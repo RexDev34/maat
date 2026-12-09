@@ -16,6 +16,8 @@ import {
 } from '@/lib/business';
 import { NICHE_SCHEMAS } from '@/lib/inventory';
 import { hasPermission, isSuperAdminUser, Role } from '@/lib/rbac';
+import BranchQrCard from '@/components/settings/BranchQrCard';
+import { CLIENT_QR_ENABLED } from '@/lib/flags';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import { CustomSelect } from '@/components/ui/CustomSelect';
@@ -407,6 +409,10 @@ export default function SettingsPage() {
             </button>
           </div>
         </section>
+
+        {CLIENT_QR_ENABLED && user?.currentBusinessId && (
+          <BranchQrCard businessId={user.currentBusinessId} businessName={settings.name || 'Mi negocio'} />
+        )}
 
         <hr className="border-white/5" />
         
