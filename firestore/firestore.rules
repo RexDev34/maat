@@ -92,6 +92,27 @@ service cloud.firestore {
         !newData.diff(oldData).affectedKeys().hasAny(['trialUsed', 'trial']);
     }
 
+    // --- QR de cliente / sucursal / ticket (docs/clientes-qr-contrato.md) ---
+    function isValidQrToken(v) {
+      return v is string && v.size() >= 22 && v.size() <= 64;
+    }
+
+    // Campos de cliente que solo escribe el servidor al vincular una cuenta.
+    function touchesCustomerLinkFields(data) {
+      return data.keys().hasAny(['linkedUserId', 'source', 'linkedAt']);
+    }
+
+    function isValidSharingSettings(data) {
+      return data.keys().hasOnly(['sharePhone', 'shareEmail', 'updatedAt']) &&
+        (!('sharePhone' in data) || data.sharePhone is bool) &&
+        (!('shareEmail' in data) || data.shareEmail is bool);
+    }
+
+    function isValidSaleQrFieldsOnCreate(data) {
+      return (!('ticketToken' in data) || isValidQrToken(data.ticketToken)) &&
+        (!('pendingClientQrToken' in data) || isValidQrToken(data.pendingClientQrToken));
+    }
+
     function isValidOptionalString(data, field, maxLen) {
       return !(field in data) ||
         data[field] == null ||
@@ -447,6 +468,44 @@ service cloud.firestore {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId) && isValidUserNotification(request.resource.data);
       }
+
+      // QR personal del cliente: lo escribe solo el servidor (callable clientQr-ensureMyClientQr).
+      match /clientQr/{docId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      // Datos que el cliente comparte con los negocios (telefono / correo). El dueño los edita.
+      match /clientSettings/{docId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidSharingSettings(request.resource.data);
+        allow delete: if false;
+      }
+
+      // Historial de compras y negocios vinculados: el usuario lee los suyos, escriben solo funciones.
+      match /purchases/{saleId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      match /businessLinks/{tenantId} {
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+    }
+
+    // Indices de QR: sin acceso desde clientes (solo Cloud Functions / Admin SDK).
+    match /clientQrTokens/{token} {
+      allow read, write: if false;
+    }
+    match /clientQrShortCodes/{code} {
+      allow read, write: if false;
+    }
+    match /branchQrTokens/{token} {
+      allow read, write: if false;
+    }
+    match /ticketQrTokens/{token} {
+      allow read, write: if false;
     }
 
     // Top-level canonical businessMembers collection: businessMembers/{businessId}_{uid}
@@ -625,10 +684,20 @@ service cloud.firestore {
         allow delete: if isStaff(bid);
       }
 
+      // QR de la sucursal (token escrito solo por el servidor)
+      match /qr/{docId} {
+        allow read: if isMember(bid);
+        allow write: if false;
+      }
+
       // Sales Subcollection
+      // `ticketToken` y `pendingClientQrToken` solo se escriben al crear la venta.
       match /sales/{saleId} {
         allow read: if isMember(bid);
-        allow write: if isMember(bid);
+        allow create: if isMember(bid) && isValidSaleQrFieldsOnCreate(request.resource.data);
+        allow update: if isMember(bid) &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['ticketToken', 'pendingClientQrToken']);
+        allow delete: if isMember(bid);
       }
 
       // Services Subcollection
@@ -677,9 +746,12 @@ service cloud.firestore {
         allow create: if isMember(bid) &&
           branchActive(bid) &&
           noOverLimitOnCreate(request.resource.data) &&
+          !touchesCustomerLinkFields(request.resource.data) &&
           withinLimit(bid, 'crmContacts', 'crmContacts');
         // Over-limit customers stay read-only except credit/payment bookkeeping (never limited).
+        // linkedUserId / source / linkedAt los escribe solo el servidor.
         allow update: if isMember(bid) && noOverLimitChange() &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['linkedUserId', 'source', 'linkedAt']) &&
           (!isOverLimit() || request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'balance', 'creditBalance', 'totalSpent', 'purchaseCount', 'lastPurchaseAt', 'updatedAt'
           ]));

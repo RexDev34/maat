@@ -1,0 +1,19 @@
+{
+  "name": "@maat/client-qr",
+  "version": "1.0.0",
+  "description": "QR de cliente, de sucursal y de ticket de MAAT: formatos, validacion, URLs y contrato de funciones (sin dependencias).",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "sync:functions": "node scripts/sync-to-functions.mjs",
+    "check:functions": "node scripts/sync-to-functions.mjs --check"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0",
+    "vitest": "^5.1.1"
+  }
+}
