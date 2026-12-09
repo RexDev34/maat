@@ -10,7 +10,8 @@ export type RateLimitBucket =
   | "review_submit"
   | "tracking_lookup"
   | "payment_sheet"
-  | "chat_poll";
+  | "chat_poll"
+  | "client_qr_lookup";
 
 /**
  * High-frequency / read-only buckets are rate-limited in warm instance memory
@@ -32,6 +33,7 @@ const HYBRID_BUCKETS = new Set<RateLimitBucket>([
   "customer_message",
   "ai_commit",
   "admin_copilot",
+  "client_qr_lookup",
 ]);
 
 const MAX_MEMORY_KEYS = 2000;
@@ -94,6 +96,8 @@ export async function enforceRateLimit(params: {
       ? 10
       : params.bucket === "tracking_lookup"
       ? 20
+      : params.bucket === "client_qr_lookup"
+      ? 30
       : CHAT_LIMITS.MAX_COPILOT_CALLS_PER_WINDOW;
 
   const maxRequests = params.maxRequests || defaultMax;
