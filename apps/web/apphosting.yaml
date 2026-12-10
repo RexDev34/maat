@@ -123,3 +123,9 @@ env:
     availability:
       - BUILD
       - RUNTIME
+  # QR de cliente, ventas vinculadas y tickets con QR (el servidor lo controla con clientQrEnabled).
+  - variable: NEXT_PUBLIC_CLIENT_QR_ENABLED
+    value: "true"
+    availability:
+      - BUILD
+      - RUNTIME
